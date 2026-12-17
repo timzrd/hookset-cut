@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hookset Cut</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="Cut" />
+    <meta name="theme-color" content="#0c0c0d" />
+    <meta name="robots" content="noindex" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon-192.png" />
+    <link rel="apple-touch-icon" href="icon-180.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main id="home">
+      <h1>Cut</h1>
+      <form id="open">
+        <input id="link" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="YouTube link" />
+        <button type="button" id="paste" class="main">Paste link</button>
+        <button type="submit" id="go" hidden class="main">Open</button>
+      </form>
+      <p id="homeMsg" role="status"></p>
+      <section id="drafts"></section>
+    </main>
+
+    <main id="edit" hidden>
+      <header>
+        <button id="back" aria-label="Back to all cuts"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+        <b id="title"></b>
+        <span id="msg" role="status"></span>
+        <button id="undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" /></svg></button>
+        <button id="redo" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" /></svg></button>
+        <button id="send" class="main">Send to PC</button>
+      </header>
+
+      <div id="stage"><div id="player"></div></div>
+
+      <aside>
+        <div id="list"></div>
+        <button id="playCut" class="main"></button>
+      </aside>
+
+      <div id="bar">
+        <button id="time" aria-label="Go to a time"></button>
+        <div class="grp">
+          <button data-step="-5000">−5</button>
+          <button data-step="-1000">−1</button>
+          <button data-step="-100">−0.1</button>
+          <button id="play" class="round" aria-label="Play"></button>
+          <button data-step="100">+0.1</button>
+          <button data-step="1000">+1</button>
+          <button data-step="5000">+5</button>
+        </div>
+        <div class="grp act">
+          <button id="in">Start here</button>
+          <button id="out">End here</button>
+          <button id="split">Split</button>
+          <button id="del">Delete</button>
+        </div>
+      </div>
+
+      <div id="tl">
+        <div class="side">
+          <button id="addText">Text</button>
+          <button id="addNote">Note</button>
+        </div>
+        <canvas id="cv"></canvas>
+        <div class="side">
+          <button id="zin" aria-label="Zoom in">+</button>
+          <button id="zout" aria-label="Zoom out">−</button>
+          <button id="fit">Fit</button>
+        </div>
+      </div>
+    </main>
+
+    <div id="sheet" hidden>
+      <form>
+        <b id="shTitle"></b>
+        <textarea id="shText" rows="3" autocapitalize="sentences"></textarea>
+        <pre id="shPre" hidden></pre>
+        <p id="shMsg" role="status"></p>
+        <div id="shBtns"></div>
+      </form>
+    </div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

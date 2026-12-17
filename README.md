@@ -1,0 +1,6 @@
+# Hookset Cut
+
+Rough cuts on a tablet: paste a YouTube link, mark the parts, add texts and notes, share the result as a small text file.
+The video plays in YouTube's own player, nothing is downloaded and nothing leaves the browser.
+
+No build step. Tests: `node --test`. Fonts are under the OFL (`fonts/licenses`).
