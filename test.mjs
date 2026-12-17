@@ -95,6 +95,26 @@ test('cutting', () => {
   assert.equal(C.move(m, m.parts[1].id, 1), null);
 });
 
+test('cuts the playhead sticks to, what a button would take out, another place', () => {
+  const c = { ...C.newCut({ video: ID }), parts: [{ id: 'x', a: 0, b: 1000 }, { id: 'y', a: 5000, b: 7000 }, { id: 'z', a: 9000, b: 12000 }] };
+  assert.deepEqual(C.seams(c), [0, 1000, 3000, 6000]);
+  assert.deepEqual([C.nearSeam(c, 1900), C.nearSeam(c, 2100), C.nearSeam(c, 99999)], [1000, 3000, 6000]);
+  for (const side of ['left', 'right'])
+    for (let u = 0; u <= 6000; u += 125) {
+      const span = C.sideSpan(c, u, side);
+      const r = C.removeSide(c, u, side);
+      assert.equal(!!span, !!r, `${side} ${u}`);
+      if (r && span[1] - span[0] >= C.MIN_PART && C.total(c) - C.total(r.cut) !== span[1] - span[0]) assert.ok(C.total(c) - C.total(r.cut) - (span[1] - span[0]) < C.MIN_PART);
+      if (r) assert.equal(r.u, side === 'left' || span[0] === u ? span[0] : r.u);
+    }
+  // on a cut: before = the piece that just ended, after = the one that starts
+  assert.deepEqual(C.removeSide(c, 1000, 'left').cut.parts.map((p) => p.id), ['y', 'z']);
+  assert.deepEqual(C.removeSide(c, 1000, 'right').cut.parts.map((p) => p.id), ['x', 'z']);
+  assert.equal(C.removeSide(c, 0, 'left'), null);
+  const ids = (r) => r && r.cut.parts.map((p) => p.id).join('');
+  assert.deepEqual([ids(C.moveTo(c, 'x', 3)), ids(C.moveTo(c, 'z', 0)), ids(C.moveTo(c, 'x', 2)), C.moveTo(c, 'y', 1), C.moveTo(c, 'y', 2)], ['yzx', 'zxy', 'yxz', null, null]);
+});
+
 test('nothing gets lost or doubled in a thousand cuts', () => {
   let c = C.newCut({ video: ID, start: 10000 });
   c.dur = 200000;

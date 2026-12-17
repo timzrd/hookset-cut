@@ -141,14 +141,33 @@ export function remove(c, id) {
   return { cut: put(c, i), u: startOf(c, i) };
 }
 
-/** Take out everything from the last cut to u ('left') or from u to the next cut ('right'). */
+/**
+ * Take out everything from the last cut to u ('left') or from u to the next cut ('right'). Right on a cut: the whole
+ * piece on that side.
+ */
 export function removeSide(c, u, side) {
   const { i, p, t, u0 } = at(c, u);
-  if (side === 'left' ? t <= p.a : t >= p.b) return null;
+  if (side === 'left' && t <= p.a) return i ? remove(c, c.parts[i - 1].id) : null;
+  if (side === 'right' && t >= p.b) return null;
   const q = side === 'left' ? { ...p, a: t } : { ...p, b: t };
   if (len(q) >= MIN_PART) return { cut: put(c, i, q), u: side === 'left' ? u0 : u0 + len(q) };
   return remove(c, p.id);
 }
+/** What removeSide would take out: [from, to] in the cut, null when there is nothing. */
+export function sideSpan(c, u, side) {
+  const { i, p, t, u0 } = at(c, u);
+  if (side === 'right') return t >= p.b ? null : [u0 + t - p.a, u0 + len(p)];
+  if (t > p.a) return [u0, u0 + t - p.a];
+  return i ? [startOf(c, i - 1), u0] : null;
+}
+
+/** The places where pieces meet, with the start and the end. */
+export function seams(c) {
+  const out = [0];
+  for (const p of c.parts) out.push(out[out.length - 1] + len(p));
+  return out;
+}
+export const nearSeam = (c, u) => seams(c).reduce((n, s) => (Math.abs(s - u) < Math.abs(n - u) ? s : n), 0);
 
 /** Move an edge of a piece to a moment of the video. It stops where the piece next to it already goes on. */
 export function trim(c, id, edge, t) {
@@ -175,6 +194,13 @@ export function move(c, id, by) {
   parts.splice(i + by, 0, ...parts.splice(i, 1));
   const cut = { ...c, parts };
   return { cut, u: startOf(cut, i + by) };
+}
+
+/** A piece to the seam `slot` (0 = the very start). */
+export function moveTo(c, id, slot) {
+  const i = c.parts.findIndex((p) => p.id === id);
+  const to = slot > i ? slot - 1 : slot;
+  return i < 0 || to === i ? null : move(c, id, to - i);
 }
 
 export const dropMark = (c, id) => ({ ...c, texts: c.texts.filter((x) => x.id !== id), notes: c.notes.filter((x) => x.id !== id) });
