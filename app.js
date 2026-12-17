@@ -1,6 +1,6 @@
 // The cut page: YouTube's own player on top, below it the cut itself: pieces without gaps that slide under a fixed playhead.
 // Everything stays in this browser (localStorage); "Send to PC" hands a small text file to the share sheet.
-import * as C from './core.mjs?v=4';
+import * as C from './core.mjs?v=5';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -93,6 +93,16 @@ const api = new Promise((ok) => {
   document.head.append(s);
 });
 const playing = () => ready && yt.getPlayerState() === 1;
+/** How fast it plays; stays as picked, also for the next cut. 2 is the most YouTube offers. */
+const SPEEDS = [1, 1.5, 2];
+let speed = SPEEDS.find((x) => String(x) === localStorage.getItem('hookset-cut-speed')) || 1;
+function setSpeed(v) {
+  speed = v;
+  localStorage.setItem('hookset-cut-speed', v);
+  $('speed').textContent = `${v}×`;
+  $('speed').classList.toggle('on', v !== 1);
+  if (ready) yt.setPlaybackRate(v);
+}
 const busy = () => ready && yt.getPlayerState() === 3;
 
 async function openPlayer(video, at) {
@@ -111,6 +121,7 @@ async function openPlayer(video, at) {
     events: {
       onReady: () => {
         ready = true;
+        if (speed !== 1) yt.setPlaybackRate(speed);
         fitStage();
         about();
         if (!$('msg').textContent) say('Tap the video to start', 6000);
@@ -198,7 +209,7 @@ function readTime(now) {
   if (want) {
     // there, or already a little past it when it is playing
     const past = g - want.ms;
-    if (past > -180 && past < (playing() ? now - want.at + 250 : 180) && now - want.at > 60) {
+    if (past > -180 && past < (playing() ? (now - want.at + 250) * speed : 180) && now - want.at > 60) {
       lastG = g;
       if (!playing()) return;
       want = null;
@@ -206,7 +217,7 @@ function readTime(now) {
     else return;
   }
   // the page slept while the video went on
-  if (far && gap > 1000 && g > S.t && g - S.t < gap + 2000) S.t = g;
+  if (far && gap > 1000 && g > S.t && g - S.t < gap * speed + 2000) S.t = g;
   else if (far) {
     // the video itself, but not where we are (moved before it started): go there. Only then, a jump can bring the next ad.
     if ([asked, lastG].some((x) => g > x - 1500 && g < x + 20000)) return jump(S.t);
@@ -217,7 +228,7 @@ function readTime(now) {
   if (!playing()) {
     if (Math.abs(g - S.t) < 40) return;
     S.t = Math.round(g);
-  } else S.t = Math.round(g + Math.min(600, (now - base.at) * (yt.getPlaybackRate() || 1)));
+  } else S.t = Math.round(g + Math.min(600 * speed, (now - base.at) * (yt.getPlaybackRate() || 1)));
   follow();
 }/** The playhead goes along with the video; at the end of a piece on to the next one. */
 function follow() {
@@ -885,6 +896,8 @@ $('redo').onclick = () => step(redo, undo);
 $('send').onclick = send;
 $('play').onclick = () => (playing() || busy() ? pause() : play());
 $('time').onclick = askTime;
+$('speed').onclick = () => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]);
+setSpeed(speed);
 $('split').onclick = split;
 $('remove').onclick = remove;
 $('left').onclick = () => side('left');
@@ -902,8 +915,6 @@ for (const b of document.querySelectorAll('[data-step]')) {
   const off = () => (clearTimeout(t1), clearInterval(t2));
   b.addEventListener('pointerdown', () => {
     off();
-    // small steps are for the exact frame: the picture stands still
-    if (Math.abs(b.dataset.step) < 1000) pause();
     go();
     t1 = setTimeout(() => (t2 = setInterval(go, 170)), 420);
   });

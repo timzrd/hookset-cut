@@ -13,7 +13,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon-192.png" />
     <link rel="apple-touch-icon" href="icon-180.png" />
-    <link rel="stylesheet" href="style.css?v=4" />
+    <link rel="stylesheet" href="style.css?v=5" />
   </head>
   <body>
     <main id="home">
@@ -49,13 +49,12 @@
           <button id="later"><svg viewBox="0 0 24 24"><path d="M13 6l6 6-6 6M19 12H5" /></svg>Later</button>
         </div>
         <div id="trans">
-          <button data-step="-1000" aria-label="1 second back">−1</button>
-          <button data-step="-100" aria-label="0.1 seconds back">−0.1</button>
+          <button data-step="-5000" aria-label="5 seconds back"><svg viewBox="0 0 24 24"><path d="M4.5 4v5h5M5 9a8 8 0 1 1-1 5" /><text x="12" y="16.4">5</text></svg></button>
           <button id="play" aria-label="Play"></button>
-          <button data-step="100" aria-label="0.1 seconds on">+0.1</button>
-          <button data-step="1000" aria-label="1 second on">+1</button>
+          <button data-step="5000" aria-label="5 seconds on"><svg viewBox="0 0 24 24"><path d="M19.5 4v5h-5M19 9a8 8 0 1 0 1 5" /><text x="12" y="16.4">5</text></svg></button>
         </div>
         <div id="rest">
+          <button id="speed" aria-label="Speed">1×</button>
           <button id="time" aria-label="Go to a time"><b id="now"></b><i id="all"></i></button>
           <div id="marks">
             <button id="addText"><svg viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6" /></svg>Text</button>
@@ -81,6 +80,6 @@
         <div id="shBtns"></div>
       </form>
     </div>
-    <script type="module" src="app.js?v=4"></script>
+    <script type="module" src="app.js?v=5"></script>
   </body>
 </html>
