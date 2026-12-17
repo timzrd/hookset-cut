@@ -26,7 +26,26 @@ export function fmt(ms, digits = 3) {
   return `${h ? `${h}:${p(m)}` : m}:${p(s)}${digits ? `.${p(v % 1000, 3).slice(0, digits)}` : ''}`;
 }
 
-/** Everything a pasted text tells: { video, start (ms or 0), parts } — or { error }. */
+/** The video id of a link, null when it is no link to a YouTube video. */
+function videoOf(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+  else if (/^youtube(-nocookie)?\.com$/.test(host)) id = u.searchParams.get('v') || (/^\/(?:live|shorts|embed|v)\/([\w-]+)/.exec(u.pathname) || [])[1];
+  return id && /^[\w-]{11}$/.test(id) ? id : null;
+}
+
+/**
+ * Everything a pasted text tells: { video, start (ms or 0), parts, name, left } — or { error }.
+ * Also the VOD analyser's "copy timestamps": the clip's title, then per scene its times, the stream and a link.
+ * name = the clip's title, left = scenes that belong to another video.
+ */
 export function readLink(text) {
   const s = String(text || '').trim();
   if (!s) return { error: 'Nothing to paste. Copy the link first.' };
@@ -38,35 +57,42 @@ export function readLink(text) {
   } catch {
     return { error: 'That link is broken.' };
   }
-  const host = u.hostname.replace(/^(www|m|music)\./, '');
-  if (/twitch\.tv$/.test(host)) return { error: 'Twitch comes later. For now YouTube links only.' };
-  let id = null;
-  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
-  else if (/^youtube(-nocookie)?\.com$/.test(host)) id = u.searchParams.get('v') || (/^\/(?:live|shorts|embed|v)\/([\w-]+)/.exec(u.pathname) || [])[1];
-  if (!id || !/^[\w-]{11}$/.test(id)) return { error: 'That is no link to a YouTube video.' };
+  if (/(^|\.)twitch\.tv$/.test(u.hostname)) return { error: 'Twitch comes later. For now YouTube links only.' };
+  const id = videoOf(url);
+  if (!id) return { error: 'That is no link to a YouTube video.' };
   const t = u.searchParams.get('t') || u.searchParams.get('start') || (/[#&]t=([\dhms.]+)/.exec(u.hash) || [])[1];
   const end = parseTime(u.searchParams.get('end'));
   // times written next to the link ("12:30 - 13:10") become parts right away
-  const rest = s.replace(url, ' ');
+  const links = [...s.matchAll(/https?:\/\/[^\s<>"']+/gi)].map((m) => ({ at: m.index, id: videoOf(m[0]) }));
   const T = String.raw`(\d{1,2}(?::\d{1,2}){1,2}(?:[.,]\d+)?)`;
   const parts = [];
-  for (const m of rest.matchAll(new RegExp(`${T}\\s*(?:-|–|—|to|bis)\\s*${T}`, 'gi'))) {
+  let first = Math.max(0, s.indexOf(url));
+  let left = 0;
+  for (const m of s.matchAll(new RegExp(`${T}\\s*(?:-|–|—|to|bis)\\s*${T}`, 'gi'))) {
     const a = parseTime(m[1]),
       b = parseTime(m[2]);
-    if (b > a) parts.push({ a, b });
+    if (b <= a) continue;
+    first = Math.min(first, m.index);
+    // the link stands below the times; times behind the last link belong to that one
+    const l = links.find((x) => x.at > m.index) || links[links.length - 1];
+    if (l && l.id !== id) left++;
+    else parts.push({ a, b });
   }
+  const name = parts.length
+    ? clean(s.slice(0, first).split('\n')[0].replace(/\s*(?:Szene|Scene)\s*\d+\s*:?\s*$/i, '').replace(/\s*\(\d+\s*(?:Szenen?|scenes?)\)\s*$/i, ''))
+    : '';
   let start = parseTime(t) ?? 0;
   if (!parts.length && end && end > start) parts.push({ a: start, b: end });
   if (!t && parts.length) start = parts[0].a;
-  return { video: id, start, parts };
+  return { video: id, start, parts, name, left };
 }
 
 /** How much of the video lies on the timeline after pasting a link without an end. */
 export const FIRST_LEN = 120000;
 
-export function newCut({ video, start = 0, parts = [] }, now = Date.now()) {
+export function newCut({ video, start = 0, parts = [], name = '' }, now = Date.now()) {
   const l = parts.length ? parts : [{ a: start, b: start + FIRST_LEN }];
-  return { id: uid(), v: 2, video, title: '', channel: '', dur: 0, created: now, updated: now, sent: 0, parts: l.map((p) => ({ id: uid(), ...p })), texts: [], notes: [], at: 0, pps: 14 };
+  return { id: uid(), v: 2, video, name, title: '', channel: '', dur: 0, created: now, updated: now, sent: 0, parts: l.map((p) => ({ id: uid(), ...p })), texts: [], notes: [], at: 0, pps: 14 };
 }
 
 export const linkOf = (c, ms = 0) => `https://www.youtube.com/watch?v=${c.video}${ms ? `&t=${Math.floor(ms / 1000)}` : ''}`;
@@ -155,11 +181,13 @@ export const dropMark = (c, id) => ({ ...c, texts: c.texts.filter((x) => x.id !=
 // ---------------------------------------------------------------- the file
 const line = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n');
 const unline = (s) => s.replace(/\\(n|\\)/g, (_, x) => (x === 'n' ? '\n' : '\\'));
-const clean = (s) => String(s || '').replace(/[​-‏⁠﻿]/g, '').trim();
+// blank and invisible characters at the ends (inside they hold emojis together)
+const clean = (s) => String(s || '').replace(/^[\s\u200b-\u200f\u2060\ufeff]+|[\s\u200b-\u200f\u2060\ufeff]+$/g, '');
 
 /** Readable for people and for Hookset: link, parts in their order, texts and notes with their time in the video. */
 export function toText(c) {
   const out = ['Hookset cut 1', linkOf(c)];
+  if (clean(c.name)) out.push(`Clip: ${line(clean(c.name))}`);
   if (clean(c.title)) out.push(`Title: ${line(clean(c.title))}`);
   if (clean(c.channel)) out.push(`Channel: ${line(clean(c.channel))}`);
   out.push(`Id: ${c.id}`, '', 'Parts', ...c.parts.map((p) => `${fmt(p.a)} - ${fmt(p.b)}`));
@@ -184,7 +212,7 @@ export function fromText(text) {
   for (const r of rows) {
     let m;
     if (/^(Parts|Texts|Notes)$/i.test(r)) part = r[0].toUpperCase() + r.slice(1).toLowerCase();
-    else if ((m = /^(Title|Channel|Id): (.*)$/.exec(r))) c[m[1].toLowerCase()] = unline(m[2]);
+    else if ((m = /^(Clip|Title|Channel|Id): (.*)$/.exec(r))) c[m[1] === 'Clip' ? 'name' : m[1].toLowerCase()] = unline(m[2]);
     else if ((m = new RegExp(`^${T}\\s*[-–]\\s*${T}\\s*(.*)$`).exec(r))) {
       const a = parseTime(m[1]),
         b = parseTime(m[2]);
@@ -196,6 +224,8 @@ export function fromText(text) {
 
 export function fileName(c, d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
-  const name = (clean(c.title) || clean(c.channel) || 'Cut').replace(/[\\/:*?"<>|#%\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50) || 'Cut';
-  return `${name} ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}.cut.txt`;
+  const name = (clean(c.name) || clean(c.title) || clean(c.channel) || 'Cut').replace(/[\\/:*?"<>|#%\n\r]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // whole characters, half an emoji breaks the name
+  const short = [...name].slice(0, 50).join('').trim() || 'Cut';
+  return `${short} ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}.cut.txt`;
 }

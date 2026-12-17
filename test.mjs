@@ -38,6 +38,32 @@ test('a pasted link lies on the timeline', () => {
   assert.deepEqual(spans(C.newCut(C.readLink(`https://youtu.be/${ID} 0:10-0:20`))), [[10000, 20000]]);
 });
 
+test("the VOD analyser's copied timestamps", () => {
+  const url = (t, id = ID) => `https://www.youtube.com/watch?v=${id}&t=${t}s`;
+  const one = `A Short Clip 💀\n3:22:12 – 3:22:50 (38 s) · 🎄\n${url(12132)}`;
+  const two = `Two Good Scenes 🥺🪽 (2 Szenen)\n\nSzene 1: 1:10:20 – 1:11:20 (60 s)\n🎄\n${url(4220)}\n\nSzene 2: 1:11:57 – 1:12:02 (5 s)\n🎄 · 05.12.2026\n${url(4317)}`;
+  const want = [
+    [one, 'A Short Clip 💀', [[12132000, 12170000]]],
+    [two, 'Two Good Scenes 🥺🪽', [[4220000, 4280000], [4317000, 4322000]]],
+    [two.replace('Two Good Scenes 🥺🪽', 'Top 5 (no joke) 3:20 in 🤷‍♂️'), 'Top 5 (no joke) 3:20 in 🤷‍♂️', [[4220000, 4280000], [4317000, 4322000]]],
+  ];
+  // as copied, from Windows, with blanks around it, and as a one-line field leaves it
+  for (const [s, name, l] of want)
+    for (const v of [s, s.replace(/\n/g, '\r\n'), `\n ${s}\n\n`, s.replace(/\n/g, '')]) {
+      const r = C.readLink(v);
+      const c = C.newCut(r);
+      assert.deepEqual([r.video, r.name, r.left, spans(c), c.name], [ID, name, 0, l, name], v);
+    }
+  // a scene of another stream stays out
+  const r = C.readLink(two.replace(url(4317), url(4317, 'lmnopqrstuv')));
+  assert.deepEqual([r.video, r.left, r.parts.length], [ID, 1, 1]);
+  assert.equal(C.readLink(`look: ${url(5)}`).name, '');
+  const c = { ...C.newCut(C.readLink(two)), title: '🎄' };
+  assert.deepEqual([C.fromText(C.toText(c)).name, spans(C.fromText(C.toText(c)))], [c.name, spans(c)]);
+  assert.match(C.fileName(c, new Date(2026, 11, 17, 9, 5)), /^Two Good Scenes 🥺🪽 2026-12-17 0905\.cut\.txt$/);
+  assert.ok(C.fileName({ ...c, name: '💀'.repeat(80) }).isWellFormed());
+});
+
 test('cutting', () => {
   const c = C.newCut({ video: ID, start: 10000 });
   assert.equal(C.split(c, 50), null);

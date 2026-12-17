@@ -1,6 +1,6 @@
 // The cut page: YouTube's own player on top, below it the cut itself: pieces without gaps that slide under a fixed playhead.
 // Everything stays in this browser (localStorage); "Send to PC" hands a small text file to the share sheet.
-import * as C from './core.mjs?v=2';
+import * as C from './core.mjs?v=3';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -113,7 +113,7 @@ async function openPlayer(video, at) {
         ready = true;
         fitStage();
         about();
-        say('Tap the video to start', 6000);
+        if (!$('msg').textContent) say('Tap the video to start', 6000);
       },
       onStateChange: (e) => {
         if (e.data === 1 && !started) {
@@ -138,7 +138,7 @@ function about() {
     head();
   }
 }
-const nameOf = (c) => c.title.replace(/[​-‏⁠﻿]/g, '').trim() || c.channel || 'Untitled';
+const nameOf = (c) => c.name || c.title.replace(/[​-‏⁠﻿]/g, '').trim() || c.channel || 'Untitled';
 
 /** Show a moment of the video. live = while dragging: not more often than the player can follow. */
 function jump(ms, live) {
@@ -798,8 +798,8 @@ function home() {
   if (cut) {
     keep();
     store();
-    // opened and left again without doing anything: nothing to keep
-    if (cut.updated === cut.created) (all = all.filter((c) => c.id !== cut.id)), store();
+    // a plain link opened and left again without doing anything: nothing to keep
+    if (cut.updated === cut.created && !cut.name && cut.parts.length < 2) (all = all.filter((c) => c.id !== cut.id)), store();
   }
   if (yt && yt.destroy) yt.destroy();
   yt = cut = null;
@@ -837,10 +837,17 @@ function drafts() {
   );
 }
 function openLink(text) {
+  // a cut that was sent from here
+  const back = /^\s*Hookset cut \d/.test(text) && C.fromText(text);
+  if (back && back.parts.length) return open({ ...back, id: C.uid() });
   const r = C.readLink(text);
   if (r.error) return ($('homeMsg').textContent = r.error);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   open(C.newCut(r));
+  if (!r.parts.length) return;
+  // scenes: all of them on the screen
+  requestAnimationFrame(() => cut && (draw(), fit()));
+  if (r.left) say(`${r.left} scene${r.left > 1 ? 's are' : ' is'} from another video and left out`, 9000);
 }
 function linkTyped() {
   const on = !!$('link').value.trim();
@@ -850,6 +857,13 @@ function linkTyped() {
 
 // ---------------------------------------------------------------- buttons
 $('link').addEventListener('input', linkTyped);
+// pasting opens it at once; read here, because the field itself drops the line breaks
+document.addEventListener('paste', (e) => {
+  const text = e.clipboardData && e.clipboardData.getData('text/plain');
+  if (cut || !text || C.readLink(text).error) return;
+  e.preventDefault();
+  openLink(text);
+});
 $('open').addEventListener('submit', (e) => (e.preventDefault(), openLink($('link').value)));
 $('paste').onclick = async () => {
   try {
