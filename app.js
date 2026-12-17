@@ -76,6 +76,9 @@ let want = null; // { ms, at } a jump the player hasn't confirmed yet
 let base = { g: -1, at: 0 };
 let lastSeek = 0;
 let seekT = 0;
+let adAt = -1e9; // when an ad was last seen running
+let adSeen = false;
+const inAd = () => performance.now() - adAt < 1200;
 const api = new Promise((ok) => {
   window.onYouTubeIframeAPIReady = ok;
   const s = document.createElement('script');
@@ -110,7 +113,8 @@ async function openPlayer(video, at) {
           started = true;
           say('');
           jump(S.t);
-        }
+        } else if (e.data === 1 && adSeen) jump(S.t);
+        if (e.data === 1) adSeen = false;
         if (e.data === 1) about();
         drawPlay();
       },
@@ -148,7 +152,7 @@ function jump(ms, live) {
 function play() {
   if (!ready) return say('One moment, the video is loading');
   yt.playVideo();
-  setTimeout(() => !started && say('Tap the video itself once', 5000), 1200);
+  setTimeout(() => !started && !inAd() && say('Tap the video itself once', 5000), 1200);
 }
 function pause() {
   if (ready) yt.pauseVideo();
@@ -156,10 +160,25 @@ function pause() {
 
 /** The time now: what the player says, run on smoothly between its reports; after a jump the time we asked for. */
 function readTime(now) {
-  if (S.drag || !ready || !started) return;
+  if (!ready) return;
   const g = yt.getCurrentTime() * 1000;
+  const st = yt.getPlayerState();
+  if (st === -1 || st === 3) {
+    // Time that runs although the video doesn't = an ad. Our place stays where it is.
+    if (base.g >= 0 && g !== base.g && now - base.at < 1500 && Math.abs(g - S.t) > 1500) {
+      if (!inAd()) say('Ad. The video goes on right after it', 60000);
+      adAt = now;
+      adSeen = true;
+    }
+    if (g !== base.g) base = { g, at: now };
+    return;
+  }
+  if (adSeen && started) return;
+  if (S.drag || !started) return;
   if (want) {
-    if (Math.abs(g - want.ms) < 180 && now - want.at > 60) {
+    // there, or already a little past it when it is playing
+    const past = g - want.ms;
+    if (past > -180 && past < (playing() ? now - want.at + 250 : 180) && now - want.at > 60) {
       if (playing()) want = null;
       else return (S.t = want.ms);
     } else if (now - want.at > 4000 && !busy()) want = null;
@@ -788,12 +807,14 @@ function fitStage() {
 new ResizeObserver(fitStage).observe($('stage'));
 
 let shownT = '';
+let adMsg = false;
 function frame(now) {
   if (cut && !$('edit').hidden) {
     readTime(now);
     followRun();
     draw();
     drawPlay();
+    if (adMsg !== inAd()) (adMsg = inAd()) || say('');
     const t = C.fmt(S.t, 1);
     if (t !== shownT) $('time').textContent = shownT = t;
     if (shownRun !== S.run) list();
