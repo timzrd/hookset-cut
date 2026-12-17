@@ -1,6 +1,6 @@
 // The cut page: YouTube's own player on top, below it the cut itself: pieces without gaps that slide under a fixed playhead.
 // Everything stays in this browser (localStorage); "Send to PC" hands a small text file to the share sheet.
-import * as C from './core.mjs?v=3';
+import * as C from './core.mjs?v=4';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -240,8 +240,13 @@ function follow() {
 // ---------------------------------------------------------------- timeline
 const cv = $('cv');
 const g2 = cv.getContext('2d');
-const H = { ruler: 30, part: 36, partH: 70, text: 114, textH: 34 };
-const CAP = 92; // the buttons before the first and after the last piece
+/** The lanes: ruler, pieces, texts, at the bottom the notes. The pieces take what is left. */
+const H = { ruler: 26, part: 28, partH: 70, text: 110, textH: 28, note: 20 };
+function lanes(h) {
+  H.partH = clamp(h - H.part - H.textH - H.note - 13, 44, 110);
+  H.text = H.part + H.partH + 6;
+}
+const CAP = 80; // the buttons before the first and after the last piece
 const MORE = { a: 10000, b: 30000 };
 let W = 0;
 const viewU = () => (S.view == null ? S.u : S.view);
@@ -257,118 +262,118 @@ function draw() {
   if (!w) return;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) (cv.width = Math.round(w * dpr)), (cv.height = Math.round(h * dpr));
   W = w;
+  lanes(h);
   g2.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g2.fillStyle = '#0f0f11';
+  g2.fillStyle = '#0e0e10';
   g2.fillRect(0, 0, w, h);
   g2.textBaseline = 'middle';
   const all = C.total(cut);
   // ruler
   const st = STEPS.find((s) => s * S.pps >= 84) || 1200;
-  g2.font = "500 12px 'IBM Plex Mono', monospace";
+  g2.font = "500 11px 'IBM Plex Mono', monospace";
   g2.textAlign = 'left';
   for (let s = Math.max(0, Math.floor(uAt(0) / 1000 / st) * st); s * 1000 < uAt(w); s += st) {
     const x = Math.round(xOf(s * 1000)) + 0.5;
-    g2.fillStyle = '#2a2a2f';
+    g2.fillStyle = '#1e1e22';
     g2.fillRect(x, 0, 1, h);
-    g2.fillStyle = '#a3a3a9';
-    g2.fillText(C.fmt(Math.round(s * 1000), st < 1 ? 1 : 0), x + 5, 14);
+    g2.fillStyle = '#85858c';
+    g2.fillText(C.fmt(Math.round(s * 1000), st < 1 ? 1 : 0), x + 5, 13);
   }
-  const box = (a, b, y, hh, fill, line, label, sel) => {
+  const box = (a, b, y, hh, look, label, at) => {
     const x0 = Math.max(-20, a),
       x1 = Math.min(w + 20, b);
     if (x1 < 0 || x0 > w) return;
     const bw = Math.max(3, x1 - x0);
-    g2.fillStyle = fill;
+    const lw = look[3] || 1;
+    g2.fillStyle = look[0];
+    g2.strokeStyle = look[1];
+    g2.lineWidth = lw;
     g2.beginPath();
-    g2.roundRect(x0, y, bw, hh, 5);
+    g2.roundRect(x0 + lw / 2, y + lw / 2, bw - lw, hh - lw, 3);
     g2.fill();
-    if (line) {
-      g2.lineWidth = sel ? 3 : 1;
-      g2.strokeStyle = line;
-      g2.stroke();
-    }
-    if (bw > 30) {
-      g2.save();
-      g2.beginPath();
-      g2.rect(x0 + 4, y, bw - 8, hh);
-      g2.clip();
-      g2.fillStyle = '#fff';
-      g2.fillText(label, Math.max(x0, 0) + (sel ? 22 : 10), y + hh / 2);
-      g2.restore();
-    }
+    g2.stroke();
+    if (bw < 26) return;
+    g2.save();
+    g2.beginPath();
+    g2.rect(x0 + 4, y, bw - 8, hh);
+    g2.clip();
+    g2.fillStyle = look[2];
+    g2.fillText(label, Math.max(x0, 0) + at, y + (hh > 40 ? 14 : hh / 2));
+    g2.restore();
   };
-  g2.font = "600 15px 'Schibsted Grotesk', sans-serif";
   // the pieces, close together: the seam between two is the cut
+  const secs = (p) => `${((p.b - p.a) / 1000).toFixed(1)} s`;
   let u = 0;
   let picked = null;
-  cut.parts.forEach((p, i) => {
+  for (const p of cut.parts) {
     const a = xOf(u),
       b = xOf((u += p.b - p.a));
-    const sel = p.id === S.sel;
-    if (sel) picked = [a, b];
-    else box(a + 1, b - 1, H.part, H.partH, i % 2 ? '#3349a8' : '#2b3b86', null, `${((p.b - p.a) / 1000).toFixed(1)} s`);
-  });
-  if (picked) box(picked[0] + 1, picked[1] - 1, H.part, H.partH, '#4766f2', '#fff', `${((cut.parts.find((p) => p.id === S.sel).b - cut.parts.find((p) => p.id === S.sel).a) / 1000).toFixed(1)} s`, true);
+    if (p.id === S.sel) picked = [a, b, secs(p)];
+    else box(a + 1, b - 1, H.part, H.partH, ['#1b2548', '#33458c', '#a9b8ee'], secs(p), 9);
+  }
+  if (picked) box(picked[0] + 1, picked[1] - 1, H.part, H.partH, ['#293a82', '#9db8ff', '#fff', 2], picked[2], 16);
+  g2.font = "500 13px 'Schibsted Grotesk', sans-serif";
   for (const e of ['a', 'b']) {
     if (!can(e)) continue;
     const x = e === 'a' ? xOf(0) - CAP : xOf(all) + 8;
     if (x > w || x + CAP < 0) continue;
     g2.lineWidth = 1;
-    g2.strokeStyle = '#55555c';
+    g2.strokeStyle = '#37373d';
+    g2.setLineDash([4, 4]);
     g2.beginPath();
-    g2.roundRect(x, H.part + 0.5, CAP - 8, H.partH - 1, 5);
+    g2.roundRect(x + 0.5, H.part + 0.5, CAP - 8, H.partH - 1, 3);
     g2.stroke();
-    g2.fillStyle = '#ececee';
+    g2.setLineDash([]);
+    g2.fillStyle = '#a3a3a9';
     g2.textAlign = 'center';
     g2.fillText(`+ ${MORE[e] / 1000} s`, x + (CAP - 8) / 2, H.part + H.partH / 2);
     g2.textAlign = 'left';
   }
-  g2.font = "600 14px 'Schibsted Grotesk', sans-serif";
   for (const x of cut.texts) {
     const a = C.inCut(cut, x.t);
-    if (a != null) box(xOf(a), xOf(a + x.d), H.text, H.textH, x.id === S.sel ? '#8a56c9' : '#4b2f6e', x.id === S.sel ? '#fff' : '#8a5fc0', x.text.replace(/\n/g, ' '), x.id === S.sel);
+    if (a != null) box(xOf(a), xOf(a + x.d), H.text, H.textH, x.id === S.sel ? ['#54397e', '#9db8ff', '#fff', 2] : ['#2f2342', '#5c4483', '#dccff2'], x.text.replace(/\n/g, ' '), x.id === S.sel ? 14 : 8);
   }
   for (const x of cut.notes) {
     const a = C.inCut(cut, x.t);
     if (a == null) continue;
     const px = xOf(a);
     if (px < -160 || px > w) continue;
-    g2.fillStyle = x.id === S.sel ? '#ffd75e' : '#c99a1f';
-    g2.fillRect(px - 1, 22, 2, h - 22);
+    g2.fillStyle = x.id === S.sel ? '#ffd778' : '#c9a24a';
+    g2.fillRect(px - 0.5, H.part, 1, h - H.part);
     const tw = Math.min(150, g2.measureText(x.text).width + 14);
     g2.beginPath();
-    g2.roundRect(px - 1, h - 23, tw, 22, 3);
+    g2.roundRect(px - 0.5, h - H.note - 1, tw, H.note, 2);
     g2.fill();
     g2.save();
     g2.beginPath();
-    g2.rect(px, h - 23, tw - 6, 22);
+    g2.rect(px, h - H.note - 1, tw - 6, H.note);
     g2.clip();
     g2.fillStyle = '#17120a';
-    g2.fillText(x.text, px + 5, h - 11);
+    g2.fillText(x.text, px + 6, h - H.note / 2);
     g2.restore();
   }
   const grips = (a, b, y, hh) => {
     for (const x of [a, b]) {
       g2.fillStyle = '#9db8ff';
       g2.beginPath();
-      g2.roundRect(x - 8, y - 3, 16, hh + 6, 5);
+      g2.roundRect(x - 5, y, 10, hh, 3);
       g2.fill();
       g2.fillStyle = '#0c0c0d';
-      g2.fillRect(x - 1, y + hh / 2 - 9, 2, 18);
+      g2.fillRect(x - 0.75, y + hh / 2 - 7, 1.5, 14);
     }
   };
-  if (picked) grips(...picked, H.part, H.partH);
+  if (picked) grips(picked[0], picked[1], H.part, H.partH);
   const tx = cut.texts.find((p) => p.id === S.sel);
   if (tx && C.inCut(cut, tx.t) != null) grips(xOf(C.inCut(cut, tx.t)), xOf(C.inCut(cut, tx.t) + tx.d), H.text, H.textH);
   // the playhead never moves, the cut slides under it
   if (S.drag && S.drag.edge) return;
   const hx = S.view == null ? W / 2 : xOf(S.u);
   g2.fillStyle = '#fff';
-  g2.fillRect(hx - 1, 0, 2, h);
+  g2.fillRect(hx - 0.75, 0, 1.5, h);
   g2.beginPath();
-  g2.moveTo(hx - 8, 0);
-  g2.lineTo(hx + 8, 0);
-  g2.lineTo(hx, 11);
+  g2.moveTo(hx - 6, 0);
+  g2.lineTo(hx + 6, 0);
+  g2.lineTo(hx, 8);
   g2.fill();
 }
 
@@ -744,9 +749,10 @@ function render() {
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
   const p = piece();
-  $('remove').textContent = S.sel && !p ? 'Delete it' : 'Remove';
-  $('earlier').disabled = !p || cut.parts[0] === p;
-  $('later').disabled = !p || cut.parts[cut.parts.length - 1] === p;
+  // the order only matters for a picked piece next to others
+  $('earlier').hidden = $('later').hidden = !p || cut.parts.length < 2;
+  $('earlier').disabled = cut.parts[0] === p;
+  $('later').disabled = cut.parts[cut.parts.length - 1] === p;
 }
 function stageSize() {
   const s = $('stage');

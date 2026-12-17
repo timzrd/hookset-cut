@@ -13,7 +13,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon-192.png" />
     <link rel="apple-touch-icon" href="icon-180.png" />
-    <link rel="stylesheet" href="style.css?v=3" />
+    <link rel="stylesheet" href="style.css?v=4" />
   </head>
   <body>
     <main id="home">
@@ -39,38 +39,33 @@
 
       <div id="stage"><div id="player"></div></div>
 
-      <aside>
-        <button id="split" class="main"><svg viewBox="0 0 24 24"><path d="M12 2v20M8 6H3v12h5M16 6h5v12h-5" /></svg>Cut</button>
-        <button id="remove">Remove</button>
-        <div class="two">
-          <button id="left"><svg viewBox="0 0 24 24"><path d="M14 3v18M9 8l-4 4 4 4" /></svg>Remove left</button>
-          <button id="right"><svg viewBox="0 0 24 24"><path d="M10 3v18M15 8l4 4-4 4" /></svg>Remove right</button>
-        </div>
-        <div class="two">
-          <button id="addText">Text</button>
-          <button id="addNote">Note</button>
-        </div>
-        <div class="two">
-          <button id="earlier">Earlier</button>
-          <button id="later">Later</button>
-        </div>
-      </aside>
-
       <div id="bar">
-        <button id="time" aria-label="Go to a time"><b id="now"></b><i id="all"></i></button>
-        <div class="grp">
-          <button data-step="-5000">−5</button>
-          <button data-step="-1000">−1</button>
-          <button data-step="-100">−0.1</button>
-          <button id="play" class="round" aria-label="Play"></button>
-          <button data-step="100">+0.1</button>
-          <button data-step="1000">+1</button>
-          <button data-step="5000">+5</button>
+        <div id="tools">
+          <button id="split"><svg viewBox="0 0 24 24"><path d="M12 3v18M8 7H4v10h4M16 7h4v10h-4" /></svg>Cut</button>
+          <button id="left"><svg viewBox="0 0 24 24"><path d="M16 4v16M11 12H3M6.5 8.5L3 12l3.5 3.5M20 7v10" /></svg>Remove left</button>
+          <button id="right"><svg viewBox="0 0 24 24"><path d="M8 4v16M13 12h8M17.5 8.5L21 12l-3.5 3.5M4 7v10" /></svg>Remove right</button>
+          <button id="remove"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5" /></svg>Remove</button>
+          <button id="earlier"><svg viewBox="0 0 24 24"><path d="M11 6l-6 6 6 6M5 12h14" /></svg>Earlier</button>
+          <button id="later"><svg viewBox="0 0 24 24"><path d="M13 6l6 6-6 6M19 12H5" /></svg>Later</button>
         </div>
-        <div class="grp">
-          <button id="zout" aria-label="Zoom out">−</button>
-          <button id="zin" aria-label="Zoom in">+</button>
-          <button id="fit">Fit</button>
+        <div id="trans">
+          <button data-step="-1000" aria-label="1 second back">−1</button>
+          <button data-step="-100" aria-label="0.1 seconds back">−0.1</button>
+          <button id="play" aria-label="Play"></button>
+          <button data-step="100" aria-label="0.1 seconds on">+0.1</button>
+          <button data-step="1000" aria-label="1 second on">+1</button>
+        </div>
+        <div id="rest">
+          <button id="time" aria-label="Go to a time"><b id="now"></b><i id="all"></i></button>
+          <div id="marks">
+            <button id="addText"><svg viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6" /></svg>Text</button>
+            <button id="addNote"><svg viewBox="0 0 24 24"><path d="M6 21V4h12l-3 4.5 3 4.5H6" /></svg>Note</button>
+          </div>
+          <div id="zoom">
+            <button id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M6 12h12" /></svg></button>
+            <button id="zin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12" /></svg></button>
+            <button id="fit" aria-label="Show the whole cut"><svg viewBox="0 0 24 24"><path d="M4 5v14M20 5v14M8 12h8M10.5 9.5L8 12l2.5 2.5M13.5 9.5L16 12l-2.5 2.5" /></svg></button>
+          </div>
         </div>
       </div>
 
@@ -86,6 +81,6 @@
         <div id="shBtns"></div>
       </form>
     </div>
-    <script type="module" src="app.js?v=3"></script>
+    <script type="module" src="app.js?v=4"></script>
   </body>
 </html>

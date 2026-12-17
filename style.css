@@ -65,43 +65,45 @@ h1 { margin-bottom: 18px; font: 800 40px/1 'Bricolage Grotesque', sans-serif; le
 .draft .x.sure { background: #b3362b; }
 
 /* ---- one cut */
-#edit { display: grid; grid-template: 'head head' 54px 'stage list' minmax(0, 1fr) 'bar bar' auto 'tl tl' 184px / minmax(0, 1fr) 248px; height: 100%; }
-header { grid-area: head; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
-header button { min-height: 42px; }
-#back, #undo, #redo { padding: 0; }
+#edit { display: grid; grid-template: 'head' 48px 'stage' minmax(0, 1fr) 'bar' auto 'tl' 168px / minmax(0, 1fr); height: 100%; }
+header { grid-area: head; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--panel); }
+header button { min-height: 40px; }
+#back, #undo, #redo { padding: 0; border-color: transparent; background: none; }
 #title { overflow: hidden; flex: 0 1 auto; max-width: 46%; text-overflow: ellipsis; white-space: nowrap; }
-#msg { flex: 1; overflow: hidden; color: var(--foam); font-size: 15px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+#msg { flex: 1; overflow: hidden; padding-right: 8px; color: var(--foam); font-size: 14px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+#send { min-height: 36px; margin-left: 6px; font-size: 15px; }
 #stage { grid-area: stage; display: grid; place-items: center; min-width: 0; min-height: 0; background: #000; }
 #stage iframe, #player { display: block; border: 0; background: #000; }
-aside { grid-area: list; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px; border-left: 1px solid var(--line); background: var(--panel); }
-aside button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 8px; }
-#split, #remove { flex: 1.4; font-size: 19px; font-weight: 600; }
-.two { flex: 1; display: flex; gap: 8px; }
-.two button { flex: 1 1 0; width: 0; min-width: 0; }
-#left, #right { flex-direction: column; gap: 2px; font-size: 15px; }
-#bar { grid-area: bar; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-top: 1px solid var(--line); background: var(--panel); }
-.grp { display: flex; align-items: center; gap: 6px; }
-#bar button { height: 52px; padding: 0 12px; }
-#time { min-width: 190px; border-color: transparent; background: none; font: 500 21px 'IBM Plex Mono', monospace; text-align: left; }
-#time b { font-weight: 500; }
-#time i { margin-left: 10px; color: var(--muted); font-size: 15px; font-style: normal; }
-#bar .round { width: 64px; padding: 0; }
-#bar .round svg { width: 28px; height: 28px; fill: currentColor; stroke: none; }
-#tl { grid-area: tl; display: flex; min-width: 0; border-top: 1px solid var(--line); background: var(--panel); }
-#cv { flex: 1; width: 0; min-width: 0; height: 100%; background: #0f0f11; touch-action: none; }
 
-/* upright: the tools go under the timeline */
-@media (max-aspect-ratio: 1/1) {
-  #edit { grid-template: 'head' 54px 'stage' calc(100vw * 9 / 16) 'bar' auto 'tl' minmax(184px, 1fr) 'list' auto / minmax(0, 1fr); }
-  aside { border-top: 1px solid var(--line); border-left: 0; }
-  #bar { flex-wrap: wrap; justify-content: center; }
-  aside button { min-height: 56px; }
-}
-@media (max-width: 1120px) {
-  #bar { gap: 6px; }
-  #bar button { padding: 0 9px; }
-  #time { min-width: 168px; font-size: 18px; }
-  #bar .round { width: 56px; }
+/* the bar: cutting | playing (over the playhead) | the rest */
+#bar { grid-area: bar; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; height: 58px; padding: 0 6px; background: var(--panel); }
+#tools, #trans, #rest, #marks, #zoom { display: flex; align-items: center; }
+#rest { justify-content: flex-end; }
+#bar button { min-width: 44px; height: 50px; padding: 0; border: 0; background: none; }
+#bar button:active { background: var(--line); }
+#bar svg { width: 20px; height: 20px; stroke-width: 1.7; }
+#tools button, #marks button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 52px; padding: 0 7px; color: #d6d6da; font-size: 11px; line-height: 1; }
+#trans button { color: var(--muted); font: 500 14px 'IBM Plex Mono', monospace; }
+#trans #play { width: 58px; color: var(--text); }
+#play svg { width: 26px; height: 26px; fill: currentColor; stroke: none; }
+#rest #time { padding: 0 12px; font: 500 15px 'IBM Plex Mono', monospace; }
+#time b { font-weight: 500; }
+#time i { margin-left: 8px; color: #85858c; font-size: 13px; font-style: normal; }
+#zoom { margin-left: 5px; padding-left: 5px; border-left: 1px solid var(--line); }
+#zoom button { color: var(--muted); }
+#tl { grid-area: tl; display: flex; min-width: 0; border-top: 1px solid #202024; }
+#cv { flex: 1; width: 0; min-width: 0; height: 100%; background: #0e0e10; touch-action: none; }
+
+/* upright: two rows, the tools below */
+@media (max-width: 1000px) {
+  #edit { grid-template-rows: 48px minmax(0, 1fr) auto 220px; }
+  #bar { grid-template: 'time trans zoom' 54px 'tools tools marks' 56px / minmax(0, 1fr) auto minmax(0, 1fr); height: auto; }
+  #rest { display: contents; }
+  #time { grid-area: time; justify-self: start; }
+  #trans { grid-area: trans; }
+  #zoom { grid-area: zoom; justify-self: end; border: 0; }
+  #tools { grid-area: tools; }
+  #marks { grid-area: marks; justify-self: end; }
 }
 
 /* ---- sheet: at the top, the keyboard covers the bottom */
