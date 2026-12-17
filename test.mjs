@@ -32,34 +32,65 @@ test('links', () => {
   for (const s of ['', 'hello', 'https://example.com/x', 'https://www.twitch.tv/videos/1', 'https://www.youtube.com/@someone']) assert.ok(C.readLink(s).error, s);
 });
 
-test('edits', () => {
-  let c = C.newCut({ video: ID });
-  let r = C.addPart(c, 5000, 9000);
-  r = C.addPart(r.cut, 1000, 2000);
-  c = r.cut;
-  assert.deepEqual(c.parts.map((p) => p.a), [1000, 5000]);
-  assert.equal(C.addPart(c, 5, 50).id, null);
-  const s = C.splitPart(c, 7000);
-  assert.deepEqual(s.cut.parts.map((p) => [p.a, p.b]), [[1000, 2000], [5000, 7000], [7000, 9000]]);
-  assert.equal(C.total(s.cut), 5000);
-  assert.equal(C.splitPart(c, 3000).id, null);
-  const last = s.cut.parts[2].id;
-  const m = C.moveItem(s.cut, last, 0);
-  assert.deepEqual(m.parts.map((p) => p.a), [7000, 1000, 5000]);
-  assert.equal(C.addPart(m, 20000, 21000).cut.parts.at(-1).a, 20000, 'an order made by hand stays');
-  assert.deepEqual([C.inCut(m, 7500), C.inCut(m, 1500), C.inCut(m, 4000)], [500, 2500, null]);
-  assert.equal(C.setEdge(c, c.parts[0].id, 'a', 99999).parts[0].a, 1900, 'never inside out');
-  assert.equal(C.removeItem(c, c.parts[0].id).parts.length, 1);
+const spans = (c) => c.parts.map((p) => [p.a, p.b]);
+test('a pasted link lies on the timeline', () => {
+  assert.deepEqual(spans(C.newCut(C.readLink(`https://youtu.be/${ID}?t=600`))), [[600000, 720000]]);
+  assert.deepEqual(spans(C.newCut(C.readLink(`https://youtu.be/${ID} 0:10-0:20`))), [[10000, 20000]]);
 });
 
+test('cutting', () => {
+  const c = C.newCut({ video: ID, start: 10000 });
+  assert.equal(C.split(c, 50), null);
+  let r = C.split(C.split(c, 20000).cut, 50000);
+  assert.deepEqual(spans(r.cut), [[10000, 30000], [30000, 60000], [60000, 130000]]);
+  // the middle out: the rest closes up
+  r = C.remove(r.cut, r.cut.parts[1].id);
+  assert.deepEqual([spans(r.cut), r.u, C.total(r.cut)], [[[10000, 30000], [60000, 130000]], 20000, 90000]);
+  const m = r.cut;
+  assert.deepEqual([C.at(m, 19999).t, C.at(m, 20000).t, C.at(m, 90000).t, C.at(m, 99999).i], [29999, 60000, 130000, 1]);
+  assert.deepEqual([C.inCut(m, 29999), C.inCut(m, 45000), C.inCut(m, 61000)], [19999, null, 21000]);
+  // left / right of the playhead up to the next cut
+  r = C.removeSide(m, 25000, 'left');
+  assert.deepEqual([spans(r.cut), r.u], [[[10000, 30000], [65000, 130000]], 20000]);
+  r = C.removeSide(m, 25000, 'right');
+  assert.deepEqual([spans(r.cut), r.u], [[[10000, 30000], [60000, 65000]], 25000]);
+  assert.equal(C.removeSide(m, 90000, 'right'), null);
+  assert.deepEqual(spans(C.removeSide(m, 20000, 'right').cut), [[10000, 30000]], 'on a cut: the whole piece');
+  assert.equal(C.remove({ ...m, parts: [m.parts[0]] }, m.parts[0].id), null, 'the last piece stays');
+  // edges: what was taken out comes back, never twice
+  assert.deepEqual(spans(C.trim(m, m.parts[0].id, 'b', 99999)), [[10000, 60000], [60000, 130000]]);
+  assert.deepEqual(spans(C.trim(m, m.parts[1].id, 'a', 0)), [[10000, 30000], [30000, 130000]]);
+  assert.deepEqual(spans(C.trim(m, m.parts[0].id, 'a', 99999)), [[29900, 30000], [60000, 130000]]);
+  assert.deepEqual(spans(C.extend(m, 'a', 30000)), [[0, 30000], [60000, 130000]]);
+  assert.deepEqual(spans(C.extend({ ...m, dur: 140000 }, 'b', 30000)), [[10000, 30000], [60000, 140000]]);
+  assert.equal(C.extend({ ...m, dur: 130000 }, 'b', 30000), null);
+  r = C.move(m, m.parts[1].id, -1);
+  assert.deepEqual([spans(r.cut), r.u], [[[60000, 130000], [10000, 30000]], 0]);
+  assert.equal(C.move(m, m.parts[1].id, 1), null);
+});
+
+test('nothing gets lost or doubled in a thousand cuts', () => {
+  let c = C.newCut({ video: ID, start: 10000 });
+  c.dur = 200000;
+  for (let n = 0; n < 4000; n++) {
+    const u = Math.random() * C.total(c);
+    const p = c.parts[Math.floor(Math.random() * c.parts.length)];
+    const k = Math.floor(Math.random() * 6);
+    const r = [() => C.split(c, u), () => C.remove(c, p.id), () => C.removeSide(c, u, 'left'), () => C.removeSide(c, u, 'right'), () => ({ cut: C.trim(c, p.id, n % 2 ? 'a' : 'b', Math.random() * 200000), u: 0 }), () => ({ cut: C.extend(c, n % 2 ? 'a' : 'b', 5000) || c, u: 0 })][k]();
+    if (!r) continue;
+    c = r.cut;
+    assert.ok(c.parts.length && r.u >= 0 && r.u <= C.total(c));
+    c.parts.forEach((q, i) => assert.ok(q.b - q.a >= C.MIN_PART && q.a >= 0 && q.b <= 200000 && Number.isInteger(q.a) && (!i || c.parts[i - 1].b <= q.a)));
+  }
+});
 test('the file there and back', () => {
   let c = C.newCut({ video: ID });
   c.title = 'A: "title" ​';
   c.channel = 'Some One';
-  c = C.addPart(C.addPart(c, 750123, 760456).cut, 800001, 800999).cut;
-  c = C.moveItem(c, c.parts[1].id, 0);
+  c.parts = [{ id: 'x', a: 800001, b: 800999 }, { id: 'y', a: 750123, b: 760456 }];
   c.texts = [{ id: 'a', t: 751000, d: 2000, text: 'two\nlines \\ 12:00 - 13:00' }];
   c.notes = [{ id: 'b', t: 752345, text: 'money sound' }];
+  assert.ok(!C.toText({ ...c, notes: [{ id: 'z', t: 5, text: 'cut away' }] }).includes('cut away'));
   const t = C.toText(c);
   const b = C.fromText(t);
   const bare = (l) => l.map(({ id, ...x }) => x);

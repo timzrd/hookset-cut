@@ -1,10 +1,10 @@
-// The cut page: YouTube's own player on top, a timeline that slides under a fixed playhead, parts / texts / notes.
+// The cut page: YouTube's own player on top, below it the cut itself: pieces without gaps that slide under a fixed playhead.
 // Everything stays in this browser (localStorage); "Send to PC" hands a small text file to the share sheet.
-import * as C from './core.mjs';
+import * as C from './core.mjs?v=2';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const PPS_MIN = 1.5;
+const PPS_MIN = 1;
 const PPS_MAX = 500;
 
 // ---------------------------------------------------------------- saved cuts
@@ -28,7 +28,7 @@ const store = () => {
 };
 const keep = () => {
   if (!cut) return;
-  cut = { ...cut, at: Math.round(S.t), pps: S.pps };
+  cut = { ...cut, at: Math.round(S.u), pps: S.pps };
   all = [cut, ...all.filter((c) => c.id !== cut.id)];
   clearTimeout(saveT);
   saveT = setTimeout(store, 250);
@@ -40,8 +40,8 @@ document.addEventListener('visibilitychange', () => document.hidden && (keep(), 
 let cut = null;
 let undo = [];
 let redo = [];
-/** t = where the playhead is (ms), pend = a start without its end, sel = picked item, run = index of the part while the cut plays */
-const S = { t: 0, pps: 24, sel: null, pend: null, run: null, drag: null, view: null };
+/** u = the playhead in the finished cut (ms), i = the piece there, t = the moment of the video there, sel = picked piece / text / note */
+const S = { u: 0, i: 0, t: 0, pps: 14, sel: null, drag: null, view: null };
 
 let msgT = 0;
 function say(text, ms = 2600) {
@@ -49,21 +49,25 @@ function say(text, ms = 2600) {
   clearTimeout(msgT);
   if (text) msgT = setTimeout(() => ($('msg').textContent = ''), ms);
 }
-function change(next) {
+/** One step: the new cut and where the playhead goes. */
+function change(next, u = S.u) {
   if (next === cut) return;
-  undo.push(cut);
+  undo.push({ cut, u: S.u });
   if (undo.length > 200) undo.shift();
   redo = [];
   cut = { ...next, updated: Date.now(), sent: 0 };
-  keep();
-  render();
+  settled(u);
 }
 function step(from, to) {
   if (!from.length) return;
-  to.push(cut);
-  cut = { ...from.pop(), title: cut.title, channel: cut.channel, dur: cut.dur };
+  to.push({ cut, u: S.u });
+  const s = from.pop();
+  cut = { ...s.cut, title: cut.title, channel: cut.channel, dur: cut.dur, updated: Date.now(), sent: 0 };
+  settled(s.u);
+}
+function settled(u) {
   if (![...cut.parts, ...cut.texts, ...cut.notes].some((x) => x.id === S.sel)) S.sel = null;
-  S.pend = null;
+  place(u);
   keep();
   render();
 }
@@ -77,7 +81,9 @@ let base = { g: -1, at: 0 };
 let lastSeek = 0;
 let seekT = 0;
 let adAt = -1e9; // when an ad was last seen running
-let adSeen = false;
+let asked = 0; // where the player was last sent to
+let lastG = 0; // where the video itself was last seen
+let lastRead = 0;
 const inAd = () => performance.now() - adAt < 1200;
 const api = new Promise((ok) => {
   window.onYouTubeIframeAPIReady = ok;
@@ -94,6 +100,7 @@ async function openPlayer(video, at) {
   if (!cut || cut.video !== video) return;
   ready = started = false;
   want = null;
+  asked = lastG = Math.floor(at / 1000) * 1000;
   $('stage').innerHTML = '<div id="player"></div>';
   const size = stageSize();
   yt = new YT.Player('player', {
@@ -111,10 +118,9 @@ async function openPlayer(video, at) {
       onStateChange: (e) => {
         if (e.data === 1 && !started) {
           started = true;
+          want = null;
           say('');
-          jump(S.t);
-        } else if (e.data === 1 && adSeen) jump(S.t);
-        if (e.data === 1) adSeen = false;
+        }
         if (e.data === 1) about();
         drawPlay();
       },
@@ -134,7 +140,7 @@ function about() {
 }
 const nameOf = (c) => c.title.replace(/[​-‏⁠﻿]/g, '').trim() || c.channel || 'Untitled';
 
-/** Go to a time. live = while dragging: not more often than the player can follow. */
+/** Show a moment of the video. live = while dragging: not more often than the player can follow. */
 function jump(ms, live) {
   S.t = clamp(Math.round(ms), 0, cut.dur ? cut.dur - 50 : Infinity);
   want = { ms: S.t, at: performance.now() };
@@ -143,14 +149,25 @@ function jump(ms, live) {
   const go = () => {
     lastSeek = performance.now();
     want = { ms: S.t, at: lastSeek };
+    asked = S.t;
     yt.seekTo(S.t / 1000, true);
   };
   const wait = live ? 220 - (performance.now() - lastSeek) : 0;
   if (wait > 0) seekT = setTimeout(go, wait);
   else go();
 }
+/** Put the playhead on a moment of the cut. */
+function place(u, live) {
+  S.u = clamp(u, 0, C.total(cut));
+  const q = C.at(cut, S.u);
+  S.i = q.i;
+  // the picture is there already (a cut while it plays)
+  if (Math.abs(q.t - S.t) < 60 && !live && (!want || Math.abs(want.ms - q.t) < 1)) return;
+  jump(q.t, live);
+}
 function play() {
   if (!ready) return say('One moment, the video is loading');
+  if (S.u > C.total(cut) - 60) place(0);
   yt.playVideo();
   setTimeout(() => !started && !inAd() && say('Tap the video itself once', 5000), 1200);
 }
@@ -158,81 +175,80 @@ function pause() {
   if (ready) yt.pauseVideo();
 }
 
-/** The time now: what the player says, run on smoothly between its reports; after a jump the time we asked for. */
+/**
+ * The time now: what the player says, run on smoothly between its reports; after a jump the time we asked for.
+ * An ad reports its own running time, sometimes even as "playing": then our place stays where it is.
+ */
 function readTime(now) {
   if (!ready) return;
+  const gap = now - lastRead;
+  lastRead = now;
   const g = yt.getCurrentTime() * 1000;
   const st = yt.getPlayerState();
-  if (st === -1 || st === 3) {
-    // Time that runs although the video doesn't = an ad. Our place stays where it is.
-    if (base.g >= 0 && g !== base.g && now - base.at < 1500 && Math.abs(g - S.t) > 1500) {
-      if (!inAd()) say('Ad. The video goes on right after it', 60000);
-      adAt = now;
-      adSeen = true;
-    }
-    if (g !== base.g) base = { g, at: now };
-    return;
-  }
-  if (adSeen && started) return;
+  const runs = base.g >= 0 && g !== base.g && now - base.at < 1500;
+  const far = Math.abs(g - S.t) > 1500;
+  const ad = () => {
+    if (!runs) return;
+    if (!inAd()) say('Ad. The video goes on right after it', 120000);
+    adAt = now;
+  };
+  if (g !== base.g) base = { g, at: now };
+  if (st === -1 || st === 3) return far ? ad() : undefined;
   if (S.drag || !started) return;
   if (want) {
     // there, or already a little past it when it is playing
     const past = g - want.ms;
     if (past > -180 && past < (playing() ? now - want.at + 250 : 180) && now - want.at > 60) {
-      if (playing()) want = null;
-      else return (S.t = want.ms);
+      lastG = g;
+      if (!playing()) return;
+      want = null;
     } else if (now - want.at > 4000 && !busy()) want = null;
-    else return (S.t = want ? want.ms : S.t);
+    else return;
   }
+  // the page slept while the video went on
+  if (far && gap > 1000 && g > S.t && g - S.t < gap + 2000) S.t = g;
+  else if (far) {
+    // the video itself, but not where we are (moved before it started): go there. Only then, a jump can bring the next ad.
+    if ([asked, lastG].some((x) => g > x - 1500 && g < x + 20000)) return jump(S.t);
+    return ad();
+  }
+  adAt = -1e9;
+  lastG = g;
   if (!playing()) {
-    if (Math.abs(g - S.t) > 40) S.t = Math.round(g);
-    base = { g, at: now };
+    if (Math.abs(g - S.t) < 40) return;
+    S.t = Math.round(g);
+  } else S.t = Math.round(g + Math.min(600, (now - base.at) * (yt.getPlaybackRate() || 1)));
+  follow();
+}/** The playhead goes along with the video; at the end of a piece on to the next one. */
+function follow() {
+  const p = cut.parts[S.i];
+  const u0 = C.startOf(cut, S.i);
+  S.u = u0 + clamp(S.t - p.a, 0, p.b - p.a);
+  if (!playing() || S.t < p.b - 25) return;
+  const n = cut.parts[S.i + 1];
+  if (!n) {
+    pause();
+    place(C.total(cut));
+    jump(p.b);
     return;
   }
-  if (g !== base.g) base = { g, at: now };
-  S.t = Math.round(base.g + Math.min(600, (now - base.at) * (yt.getPlaybackRate() || 1)));
-}
-
-// ---------------------------------------------------------------- playing the cut: part after part
-function runCut(from = 0) {
-  if (!cut.parts.length) return say('Mark a part first');
-  S.run = from;
-  S.sel = null;
-  jump(cut.parts[from].a);
-  play();
-  render();
-}
-function stopRun() {
-  if (S.run == null) return;
-  S.run = null;
-  render();
-}
-function followRun() {
-  if (S.run == null || want || !playing()) return;
-  const p = cut.parts[S.run];
-  if (!p) return stopRun();
-  if (S.t < p.b - 25) return;
-  if (S.run + 1 < cut.parts.length) {
-    const n = cut.parts[++S.run];
-    if (Math.abs(n.a - p.b) > 30) jump(n.a);
-    list();
-  } else {
-    pause();
-    S.run = null;
-    jump(p.b);
-    render();
-  }
+  S.i++;
+  S.u = u0 + p.b - p.a;
+  if (Math.abs(n.a - p.b) > 30) jump(n.a);
 }
 
 // ---------------------------------------------------------------- timeline
 const cv = $('cv');
 const g2 = cv.getContext('2d');
-const H = { ruler: 30, part: 34, partH: 62, text: 102, textH: 34 };
+const H = { ruler: 30, part: 36, partH: 70, text: 114, textH: 34 };
+const CAP = 92; // the buttons before the first and after the last piece
+const MORE = { a: 10000, b: 30000 };
 let W = 0;
-const viewT = () => (S.view == null ? S.t : S.view);
-const xOf = (ms) => W / 2 + ((ms - viewT()) / 1000) * S.pps;
-const tAt = (x) => viewT() + ((x - W / 2) / S.pps) * 1000;
-const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+const viewU = () => (S.view == null ? S.u : S.view);
+const xOf = (u) => W / 2 + ((u - viewU()) / 1000) * S.pps;
+const uAt = (x) => viewU() + ((x - W / 2) / S.pps) * 1000;
+const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+const can = (edge) => !!C.extend(cut, edge, MORE[edge]);
 
 function draw() {
   const dpr = devicePixelRatio || 1;
@@ -245,29 +261,17 @@ function draw() {
   g2.fillStyle = '#0f0f11';
   g2.fillRect(0, 0, w, h);
   g2.textBaseline = 'middle';
+  const all = C.total(cut);
   // ruler
-  const st = STEPS.find((s) => s * S.pps >= 84) || 3600;
+  const st = STEPS.find((s) => s * S.pps >= 84) || 1200;
   g2.font = "500 12px 'IBM Plex Mono', monospace";
   g2.textAlign = 'left';
-  for (let s = Math.max(0, Math.floor(tAt(0) / 1000 / st) * st); s * 1000 < tAt(w); s += st) {
+  for (let s = Math.max(0, Math.floor(uAt(0) / 1000 / st) * st); s * 1000 < uAt(w); s += st) {
     const x = Math.round(xOf(s * 1000)) + 0.5;
-    g2.fillStyle = '#34343a';
+    g2.fillStyle = '#2a2a2f';
     g2.fillRect(x, 0, 1, h);
     g2.fillStyle = '#a3a3a9';
-    g2.fillText(C.fmt(Math.round(s * 1000), st < 1 ? 1 : 0), x + 5, 12);
-  }
-  const end = cut.dur ? xOf(cut.dur) : Infinity;
-  g2.fillStyle = 'rgba(0,0,0,0.6)';
-  if (xOf(0) > 0) g2.fillRect(0, 0, xOf(0), h);
-  if (end < w) g2.fillRect(end, 0, w - end, h);
-  // a start that waits for its end
-  if (S.pend != null) {
-    const a = xOf(S.pend),
-      b = xOf(Math.max(S.pend, S.t));
-    g2.fillStyle = 'rgba(71,102,242,0.28)';
-    g2.fillRect(a, H.part, b - a, H.partH);
-    g2.fillStyle = '#9db8ff';
-    g2.fillRect(a - 2, H.part, 4, H.partH);
+    g2.fillText(C.fmt(Math.round(s * 1000), st < 1 ? 1 : 0), x + 5, 14);
   }
   const box = (a, b, y, hh, fill, line, label, sel) => {
     const x0 = Math.max(-20, a),
@@ -276,24 +280,75 @@ function draw() {
     const bw = Math.max(3, x1 - x0);
     g2.fillStyle = fill;
     g2.beginPath();
-    g2.roundRect(x0, y, bw, hh, 4);
+    g2.roundRect(x0, y, bw, hh, 5);
     g2.fill();
-    g2.lineWidth = sel ? 2.5 : 1;
-    g2.strokeStyle = line;
-    g2.stroke();
-    if (bw > 26) {
+    if (line) {
+      g2.lineWidth = sel ? 3 : 1;
+      g2.strokeStyle = line;
+      g2.stroke();
+    }
+    if (bw > 30) {
       g2.save();
       g2.beginPath();
       g2.rect(x0 + 4, y, bw - 8, hh);
       g2.clip();
       g2.fillStyle = '#fff';
-      g2.fillText(label, Math.max(x0, 0) + (sel ? 22 : 9), y + hh / 2);
+      g2.fillText(label, Math.max(x0, 0) + (sel ? 22 : 10), y + hh / 2);
       g2.restore();
     }
   };
-  const grips = (a, b, y, hh, left) => {
-    for (const [x, on] of [[a, left], [b, true]]) {
-      if (!on) continue;
+  g2.font = "600 15px 'Schibsted Grotesk', sans-serif";
+  // the pieces, close together: the seam between two is the cut
+  let u = 0;
+  let picked = null;
+  cut.parts.forEach((p, i) => {
+    const a = xOf(u),
+      b = xOf((u += p.b - p.a));
+    const sel = p.id === S.sel;
+    if (sel) picked = [a, b];
+    else box(a + 1, b - 1, H.part, H.partH, i % 2 ? '#3349a8' : '#2b3b86', null, `${((p.b - p.a) / 1000).toFixed(1)} s`);
+  });
+  if (picked) box(picked[0] + 1, picked[1] - 1, H.part, H.partH, '#4766f2', '#fff', `${((cut.parts.find((p) => p.id === S.sel).b - cut.parts.find((p) => p.id === S.sel).a) / 1000).toFixed(1)} s`, true);
+  for (const e of ['a', 'b']) {
+    if (!can(e)) continue;
+    const x = e === 'a' ? xOf(0) - CAP : xOf(all) + 8;
+    if (x > w || x + CAP < 0) continue;
+    g2.lineWidth = 1;
+    g2.strokeStyle = '#55555c';
+    g2.beginPath();
+    g2.roundRect(x, H.part + 0.5, CAP - 8, H.partH - 1, 5);
+    g2.stroke();
+    g2.fillStyle = '#ececee';
+    g2.textAlign = 'center';
+    g2.fillText(`+ ${MORE[e] / 1000} s`, x + (CAP - 8) / 2, H.part + H.partH / 2);
+    g2.textAlign = 'left';
+  }
+  g2.font = "600 14px 'Schibsted Grotesk', sans-serif";
+  for (const x of cut.texts) {
+    const a = C.inCut(cut, x.t);
+    if (a != null) box(xOf(a), xOf(a + x.d), H.text, H.textH, x.id === S.sel ? '#8a56c9' : '#4b2f6e', x.id === S.sel ? '#fff' : '#8a5fc0', x.text.replace(/\n/g, ' '), x.id === S.sel);
+  }
+  for (const x of cut.notes) {
+    const a = C.inCut(cut, x.t);
+    if (a == null) continue;
+    const px = xOf(a);
+    if (px < -160 || px > w) continue;
+    g2.fillStyle = x.id === S.sel ? '#ffd75e' : '#c99a1f';
+    g2.fillRect(px - 1, 22, 2, h - 22);
+    const tw = Math.min(150, g2.measureText(x.text).width + 14);
+    g2.beginPath();
+    g2.roundRect(px - 1, h - 23, tw, 22, 3);
+    g2.fill();
+    g2.save();
+    g2.beginPath();
+    g2.rect(px, h - 23, tw - 6, 22);
+    g2.clip();
+    g2.fillStyle = '#17120a';
+    g2.fillText(x.text, px + 5, h - 11);
+    g2.restore();
+  }
+  const grips = (a, b, y, hh) => {
+    for (const x of [a, b]) {
       g2.fillStyle = '#9db8ff';
       g2.beginPath();
       g2.roundRect(x - 8, y - 3, 16, hh + 6, 5);
@@ -302,34 +357,12 @@ function draw() {
       g2.fillRect(x - 1, y + hh / 2 - 9, 2, 18);
     }
   };
-  g2.font = "600 14px 'Schibsted Grotesk', sans-serif";
-  const inOrder = cut.parts.map((p, i) => ({ p, i })).sort((x, y) => (x.p.id === S.sel) - (y.p.id === S.sel));
-  for (const { p, i } of inOrder) box(xOf(p.a), xOf(p.b), H.part, H.partH, p.id === S.sel ? '#4766f2' : '#2b3b86', p.id === S.sel ? '#fff' : '#5f78e6', `${i + 1}   ${((p.b - p.a) / 1000).toFixed(1)} s`, p.id === S.sel);
-  for (const x of cut.texts) box(xOf(x.t), xOf(x.t + x.d), H.text, H.textH, x.id === S.sel ? '#8a56c9' : '#4b2f6e', x.id === S.sel ? '#fff' : '#8a5fc0', x.text.replace(/\n/g, ' '), x.id === S.sel);
-  for (const x of cut.notes) {
-    const px = xOf(x.t);
-    if (px < -160 || px > w) continue;
-    const sel = x.id === S.sel;
-    g2.fillStyle = sel ? '#ffd75e' : '#c99a1f';
-    g2.fillRect(px - 1, 22, 2, h - 22);
-    const tw = Math.min(150, g2.measureText(x.text).width + 14);
-    g2.beginPath();
-    g2.roundRect(px - 1, h - 21, tw, 20, 3);
-    g2.fill();
-    g2.save();
-    g2.beginPath();
-    g2.rect(px, h - 21, tw - 6, 20);
-    g2.clip();
-    g2.fillStyle = '#17120a';
-    g2.fillText(x.text, px + 5, h - 10);
-    g2.restore();
-  }
-  const sel = cut.parts.find((p) => p.id === S.sel);
+  if (picked) grips(...picked, H.part, H.partH);
   const tx = cut.texts.find((p) => p.id === S.sel);
-  if (sel) grips(xOf(sel.a), xOf(sel.b), H.part, H.partH, true);
-  if (tx) grips(xOf(tx.t), xOf(tx.t + tx.d), H.text, H.textH, true);
-  // the playhead never moves — the video slides under it
-  const hx = S.drag && S.drag.edge ? xOf(S.t) : W / 2;
+  if (tx && C.inCut(cut, tx.t) != null) grips(xOf(C.inCut(cut, tx.t)), xOf(C.inCut(cut, tx.t) + tx.d), H.text, H.textH);
+  // the playhead never moves, the cut slides under it
+  if (S.drag && S.drag.edge) return;
+  const hx = S.view == null ? W / 2 : xOf(S.u);
   g2.fillStyle = '#fff';
   g2.fillRect(hx - 1, 0, 2, h);
   g2.beginPath();
@@ -341,29 +374,40 @@ function draw() {
 
 /** What lies at a point: { id, kind, edge } (edges of the picked thing first, they are wide). */
 function hit(x, y) {
-  const near = (a, b) => (Math.min(Math.abs(x - a), Math.abs(x - b)) > 26 ? null : Math.abs(x - a) < Math.abs(x - b) || (a === b && x < a) ? 'a' : 'b');
-  const p = cut.parts.find((q) => q.id === S.sel);
-  if (p && y > H.part - 8 && y < H.part + H.partH + 8) {
-    const e = near(xOf(p.a), xOf(p.b));
-    if (e) return { id: p.id, kind: 'part', edge: e };
+  const near = (a, b) => (Math.min(Math.abs(x - a), Math.abs(x - b)) > 26 ? null : Math.abs(x - a) < Math.abs(x - b) ? 'a' : 'b');
+  const h = cv.clientHeight;
+  const i = cut.parts.findIndex((q) => q.id === S.sel);
+  if (i >= 0 && y > H.part - 6 && y < H.part + H.partH + 6) {
+    const a = C.startOf(cut, i);
+    const e = near(xOf(a), xOf(a + cut.parts[i].b - cut.parts[i].a));
+    if (e) return { id: S.sel, kind: 'part', edge: e };
   }
   const q = cut.texts.find((z) => z.id === S.sel);
-  if (q && y > H.text - 4) {
-    const e = near(xOf(q.t), xOf(q.t + q.d));
+  if (q && y >= H.text - 4) {
+    const a = C.inCut(cut, q.t);
+    const e = a != null && near(xOf(a), xOf(a + q.d));
     if (e) return { id: q.id, kind: 'text', edge: e };
   }
-  const n = cut.notes.find((z) => x > xOf(z.t) - 14 && x < xOf(z.t) + (y > cv.clientHeight - 26 ? 120 : 14) && (y < H.ruler || y > cv.clientHeight - 26));
+  const n = cut.notes.find((z) => {
+    const a = C.inCut(cut, z.t);
+    return a != null && x > xOf(a) - 14 && x < xOf(a) + (y > h - 28 ? 120 : 14) && (y < H.ruler || y > h - 28);
+  });
   if (n) return { id: n.id, kind: 'note' };
-  const t = tAt(x);
-  if (y > H.text - 2) {
-    const z = [...cut.texts].reverse().find((k) => t >= k.t - 250 && t < k.t + k.d + 250);
-    if (z) return { id: z.id, kind: 'text' };
-  } else if (y > H.part - 4) {
-    const pad = (8 / S.pps) * 1000;
-    const z = [...cut.parts].reverse().find((k) => t >= k.a - pad && t < k.b + pad);
-    if (z) return { id: z.id, kind: 'part' };
+  const u = uAt(x);
+  if (y >= H.text - 4) {
+    const z = [...cut.texts].reverse().find((k) => C.inCut(cut, k.t) != null && u >= C.inCut(cut, k.t) && u < C.inCut(cut, k.t) + k.d);
+    return z ? { id: z.id, kind: 'text' } : null;
   }
+  if (y < H.part - 4) return null;
+  const all = C.total(cut);
+  if (u >= 0 && u < all) return { id: C.at(cut, u).p.id, kind: 'part' };
+  if (u < 0 && x > xOf(0) - CAP && can('a')) return { kind: 'more', edge2: 'a' };
+  if (u >= all && x < xOf(all) + CAP + 8 && can('b')) return { kind: 'more', edge2: 'b' };
   return null;
+}
+function more(edge) {
+  const next = C.extend(cut, edge, MORE[edge]);
+  if (next) change(next, edge === 'a' ? S.u + C.total(next) - C.total(cut) : S.u);
 }
 
 const fingers = new Map();
@@ -390,13 +434,14 @@ cv.addEventListener('pointerdown', (e) => {
   }
   if (fingers.size > 1) return;
   const h = hit(p.x, p.y);
-  const was = playing();
-  S.drag = { id: e.pointerId, x0: p.x, t0: S.t, hit: h, moved: false, was, v: 0, lx: p.x, lt: performance.now(), before: cut };
-  if (h && (h.edge || (h.id === S.sel && h.kind !== 'part'))) {
+  S.view = null;
+  S.drag = { id: e.pointerId, x0: p.x, u0: S.u, hit: h, moved: false, was: playing(), v: 0, lx: p.x, lt: performance.now(), before: cut };
+  if (h && (h.edge || (h.id && h.id === S.sel && h.kind !== 'part'))) {
     S.drag.edge = h.edge || 'move';
-    const it = cut.parts.find((q) => q.id === h.id) || cut.texts.find((q) => q.id === h.id) || cut.notes.find((q) => q.id === h.id);
-    S.drag.from = h.kind === 'part' ? it[h.edge] : h.edge === 'b' ? it.t + it.d : it.t;
-    S.view = S.t;
+    const it = [...cut.parts, ...cut.texts, ...cut.notes].find((q) => q.id === h.id);
+    // a piece: the moment of the video at that edge; texts and notes: their place in the cut
+    S.drag.from = h.kind === 'part' ? it[h.edge] : C.inCut(cut, it.t) + (h.edge === 'b' ? it.d : 0);
+    S.view = S.drag.view = S.u;
   }
 });
 cv.addEventListener('pointermove', (e) => {
@@ -413,37 +458,43 @@ cv.addEventListener('pointermove', (e) => {
   if (!d.moved) {
     if (Math.abs(f.x - d.x0) < 5) return;
     d.moved = true;
-    stopRun();
     if (d.was) pause();
   }
   const now = performance.now();
   const dt = ((f.x - d.x0) / S.pps) * 1000;
   if (d.edge) {
-    const t = Math.max(0, d.from + dt);
     const id = d.hit.id;
-    if (d.hit.kind === 'part') cut = C.setEdge(d.before, id, d.edge, t);
-    else if (d.hit.kind === 'note') cut = { ...d.before, notes: d.before.notes.map((q) => (q.id === id ? { ...q, t: Math.round(t) } : q)) };
+    if (d.hit.kind === 'part') {
+      cut = C.trim(d.before, id, d.edge, d.from + dt);
+      const p = cut.parts.find((q) => q.id === id);
+      // the left edge follows the finger, what comes after it stands still
+      if (d.edge === 'a') S.view = d.view + C.total(cut) - C.total(d.before);
+      jump(d.edge === 'a' ? p.a : p.b, true);
+      return;
+    }
+    const u = clamp(d.from + dt, 0, C.total(cut) - 1);
+    const t = C.at(cut, u).t;
+    if (d.hit.kind === 'note') cut = { ...d.before, notes: d.before.notes.map((q) => (q.id === id ? { ...q, t } : q)) };
     else
       cut = {
         ...d.before,
         texts: d.before.texts.map((q) => {
           if (q.id !== id) return q;
-          if (d.edge === 'move') return { ...q, t: Math.round(t) };
-          if (d.edge === 'b') return { ...q, d: Math.round(Math.max(300, t - q.t)) };
-          const a = Math.round(Math.min(t, q.t + q.d - 300));
-          return { ...q, t: a, d: q.t + q.d - a };
+          if (d.edge === 'move') return { ...q, t };
+          const a = C.inCut(d.before, q.t);
+          if (d.edge === 'b') return { ...q, d: Math.round(Math.max(300, u - a)) };
+          const b = Math.min(u, a + q.d - 300);
+          return { ...q, t: C.at(cut, b).t, d: Math.round(a + q.d - b) };
         }),
       };
-    const p = cut.parts.find((q) => q.id === id);
-    const z = cut.texts.find((q) => q.id === id) || cut.notes.find((q) => q.id === id);
-    jump(p ? p[d.edge] : d.edge === 'b' ? z.t + z.d : z.t, true);
+    jump(t, true);
   } else {
     if (now - d.lt > 4) {
       d.v = 0.7 * d.v + (0.3 * (f.x - d.lx)) / (now - d.lt);
       d.lx = f.x;
       d.lt = now;
     }
-    jump(d.t0 - dt, true);
+    place(d.u0 - dt, true);
   }
 });
 const lift = (e) => {
@@ -454,7 +505,7 @@ const lift = (e) => {
     if (fingers.size < 2) pinch = null;
     // the finger that stays goes on sliding from here
     const [id] = fingers.keys();
-    if (S.drag && id !== undefined) Object.assign(S.drag, { id, x0: fingers.get(id).x, t0: S.t, v: 0 });
+    if (S.drag && id !== undefined) Object.assign(S.drag, { id, x0: fingers.get(id).x, u0: S.u, v: 0 });
     else if (!fingers.size) S.drag = null;
     keep();
     return;
@@ -464,46 +515,48 @@ const lift = (e) => {
   S.drag = null;
   if (d.edge) {
     const from = S.view;
-    if (d.moved) {
-      const next = cut;
-      cut = d.before;
-      change(next);
-      jump(S.t);
-      settle(from, S.t);
+    S.view = null;
+    if (!d.moved) return d.hit.kind !== 'part' && !d.hit.edge ? edit(d.hit.id) : undefined;
+    const next = cut;
+    cut = d.before;
+    let to = S.u;
+    if (d.hit.kind === 'part') {
+      const i = next.parts.findIndex((q) => q.id === d.hit.id);
+      to = C.startOf(next, i + (d.edge === 'b' ? 1 : 0));
     } else {
-      S.view = null;
-      if (d.hit.kind !== 'part' && !d.hit.edge) edit(d.hit.id);
+      const q = [...next.texts, ...next.notes].find((z) => z.id === d.hit.id);
+      to = C.inCut(next, q.t) ?? S.u;
     }
+    change(next, to);
+    settle(from, S.u);
     return;
   }
   if (!d.moved) {
-    // a tap: pick what is there, else go there
-    if (d.hit) {
-      const again = S.sel === d.hit.id;
-      S.sel = again && d.hit.kind === 'part' ? null : d.hit.id;
+    // a tap: pick what is there; on the ruler or beside it go there
+    if (d.hit && d.hit.kind === 'more') more(d.hit.edge2);
+    else if (d.hit) {
+      S.sel = S.sel === d.hit.id ? null : d.hit.id;
       render();
     } else {
-      const to = clamp(tAt(f.x), 0, cut.dur || Infinity);
-      const was = S.t;
+      const was = S.u;
       S.sel = null;
-      stopRun();
       render();
-      jump(to);
-      settle(was, S.t);
+      place(uAt(f.x));
+      settle(was, S.u);
     }
     return;
   }
   // let go while moving: it glides on
   let v = performance.now() - d.lt < 60 ? d.v : 0;
-  if (Math.abs(v) < 0.25) return jump(S.t), keep();
+  if (Math.abs(v) < 0.25) return place(S.u), keep();
   let last = performance.now();
   const run = (n) => {
     const dt = Math.min(40, n - last);
     last = n;
     v *= Math.exp(-dt / 260);
-    jump(S.t - ((v * dt) / S.pps) * 1000, true);
+    place(S.u - ((v * dt) / S.pps) * 1000, true);
     if (Math.abs(v) > 0.02) glide = requestAnimationFrame(run);
-    else jump(S.t), keep();
+    else place(S.u), keep();
   };
   glide = requestAnimationFrame(run);
 };
@@ -529,55 +582,28 @@ function zoom(k) {
   S.pps = clamp(S.pps * k, PPS_MIN, PPS_MAX);
   keep();
 }
+/** The whole cut on the screen. */
 function fit() {
-  const l = [...cut.parts.flatMap((p) => [p.a, p.b]), ...cut.texts.map((x) => x.t), ...cut.notes.map((x) => x.t)];
-  if (!l.length) return (S.pps = 24);
-  const a = Math.min(...l),
-    b = Math.max(...l);
-  S.pps = clamp((W * 0.9) / Math.max(2, (b - a) / 1000), PPS_MIN, PPS_MAX);
-  stopRun();
-  jump((a + b) / 2);
+  const all = C.total(cut);
+  S.pps = clamp((W / 2 - 24) / (Math.max(S.u, all - S.u, 1000) / 1000), PPS_MIN, PPS_MAX);
   keep();
 }
 
-// ---------------------------------------------------------------- marking
-const selPart = () => cut.parts.find((p) => p.id === S.sel);
-function setIn() {
-  const p = selPart();
-  if (p && S.t < p.b - C.MIN_PART) return change(C.setEdge(cut, p.id, 'a', S.t));
-  S.sel = null;
-  S.pend = S.t;
-  render();
-}
-function setOut() {
-  const p = selPart();
-  if (p) {
-    if (S.t <= p.a + C.MIN_PART) return say('The end has to be after the start');
-    return change(C.setEdge(cut, p.id, 'b', S.t));
-  }
-  if (S.pend == null) return say('Tap "Start here" first');
-  const r = C.addPart(cut, S.pend, S.t);
-  if (!r.id) return say('The end has to be after the start');
-  S.pend = null;
-  change(r.cut);
-}
+// ---------------------------------------------------------------- cutting
+const piece = () => cut.parts.find((p) => p.id === S.sel);
+const apply = (r, why) => (r ? change(r.cut, r.u) : say(why));
 function split() {
-  const r = C.splitPart(cut, S.t, S.sel);
-  if (!r.id) return say('Put the playhead inside a part');
-  S.sel = r.id;
-  change(r.cut);
+  const r = C.split(cut, S.u);
+  if (r) S.sel = null;
+  apply(r, 'There is a cut already');
 }
-function del() {
-  if (S.sel) {
-    const id = S.sel;
-    S.sel = null;
-    return change(C.removeItem(cut, id));
-  }
-  if (S.pend != null) return (S.pend = null), render();
-  const p = C.partAt(cut, S.t);
-  if (!p) return say('Tap a part first');
-  change(C.removeItem(cut, p.id));
+function remove() {
+  const mark = [...cut.texts, ...cut.notes].find((x) => x.id === S.sel);
+  if (mark) return change(C.dropMark(cut, mark.id));
+  apply(C.remove(cut, S.sel || C.at(cut, S.u).p.id), 'That is the only piece');
 }
+const side = (s) => apply(C.removeSide(cut, S.u, s), 'Nothing there');
+const move = (by) => piece() && apply(C.move(cut, S.sel, by), by < 0 ? 'It is the first one' : 'It is the last one');
 
 // ---------------------------------------------------------------- texts, notes, sheets
 function sheet({ title, text, pre, msg, ph, mode = 'text', buttons }) {
@@ -617,20 +643,20 @@ function edit(id) {
   const done = () => {
     const v = $('shText').value.trim();
     closeSheet();
-    if (!v) return change(C.removeItem(cut, id));
+    if (!v) return change(C.dropMark(cut, id));
     const put = (l) => l.map((x) => (x.id === id ? { ...x, text: v } : x));
     if (v !== it.text) change({ ...cut, texts: put(cut.texts), notes: put(cut.notes) });
   };
   onOutside = done;
   sheet({
-    title: text ? `Text at ${C.fmt(it.t, 1)}` : `Note at ${C.fmt(it.t, 1)}`,
+    title: text ? 'Text' : 'Note',
     text: it.text,
-    buttons: [{ label: 'Delete', left: true, run: () => (closeSheet(), (S.sel = null), change(C.removeItem(cut, id))) }, { label: 'Done', main: true, id: 'shDone', run: done }],
+    buttons: [{ label: 'Delete', left: true, run: () => (closeSheet(), (S.sel = null), change(C.dropMark(cut, id))) }, { label: 'Done', main: true, id: 'shDone', run: done }],
   });
 }
 function add(kind) {
   pause();
-  const t = Math.round(S.t);
+  const t = C.at(cut, Math.min(S.u, C.total(cut) - 1)).t;
   const done = () => {
     const v = $('shText').value.trim();
     closeSheet();
@@ -640,23 +666,21 @@ function add(kind) {
     change({ ...cut, [kind]: [...cut[kind], it] });
   };
   onOutside = done;
-  sheet({ title: kind === 'texts' ? `Text at ${C.fmt(t, 1)}` : `Note at ${C.fmt(t, 1)}`, text: '', ph: kind === 'texts' ? 'What should stand there?' : 'Money sound here, zoom on the face …', buttons: [{ label: 'Cancel', run: closeSheet }, { label: 'Add', main: true, id: 'shDone', run: done }] });
+  sheet({ title: kind === 'texts' ? 'New text' : 'New note', text: '', ph: kind === 'texts' ? 'What should stand there?' : 'Money sound here, zoom on the face …', buttons: [{ label: 'Cancel', run: closeSheet }, { label: 'Add', main: true, id: 'shDone', run: done }] });
 }
 function askTime() {
   pause();
   const go = () => {
     const t = C.parseTime($('shText').value);
-    if (t == null) return ($('shMsg').textContent = 'Like 12:30 or 1:02:30.5');
+    if (t == null) return ($('shMsg').textContent = 'Like 0:12 or 1:02.5');
     closeSheet();
-    stopRun();
-    jump(t);
+    place(t);
   };
   onOutside = closeSheet;
-  sheet({ title: 'Go to', text: C.fmt(S.t, 1), mode: 'time', buttons: [{ label: 'Cancel', run: closeSheet }, { label: 'Go', main: true, id: 'shDone', run: go }] });
+  sheet({ title: 'Go to', text: C.fmt(S.u, 1), mode: 'time', buttons: [{ label: 'Cancel', run: closeSheet }, { label: 'Go', main: true, id: 'shDone', run: go }] });
   $('shText').select();
 }
 function send() {
-  if (!cut.parts.length) return say('Mark a part first');
   pause();
   const text = C.toText(cut);
   const file = new File([text], C.fileName(cut), { type: 'text/plain' });
@@ -668,7 +692,7 @@ function send() {
   const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
   onOutside = closeSheet;
   sheet({
-    title: `${cut.parts.length} part${cut.parts.length > 1 ? 's' : ''}, ${C.fmt(C.total(cut), 1)}`,
+    title: `${cut.parts.length} piece${cut.parts.length > 1 ? 's' : ''}, ${C.fmt(C.total(cut), 1)}`,
     pre: text,
     buttons: [
       { label: 'Close', left: true, run: closeSheet },
@@ -715,84 +739,14 @@ function drawPlay() {
 function head() {
   $('title').textContent = nameOf(cut);
 }
-let shownRun = null;
-function list() {
-  const box = $('list');
-  const rows = [];
-  const row = (id, n, main, side, grip) => {
-    const el = document.createElement('div');
-    el.className = `row ${S.sel === id ? 'sel' : ''} ${S.run != null && cut.parts[S.run] && cut.parts[S.run].id === id ? 'now' : ''}`;
-    el.dataset.id = id;
-    const b = document.createElement('button');
-    for (const [tag, v] of [['i', n], ['b', main], ['em', side]]) b.append(Object.assign(document.createElement(tag), { textContent: v }));
-    el.append(b);
-    if (grip) {
-      const g = document.createElement('span');
-      g.className = 'grip';
-      g.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></svg>';
-      g.onpointerdown = (e) => sortDrag(e, el, id);
-      el.append(g);
-    }
-    rows.push(el);
-    return b;
-  };
-  cut.parts.forEach((p, i) => {
-    row(p.id, i + 1, C.fmt(p.a, 1), `${((p.b - p.a) / 1000).toFixed(1)} s`, cut.parts.length > 1).onclick = () => {
-      stopRun();
-      S.sel = p.id;
-      jump(p.a);
-      render();
-    };
-  });
-  for (const x of [...cut.texts.map((q) => ['T', q]), ...cut.notes.map((q) => ['!', q])].sort((a, b) => a[1].t - b[1].t)) {
-    const [k, q] = x;
-    row(q.id, k, q.text.replace(/\n/g, ' '), C.fmt(q.t, 1)).onclick = () => {
-      stopRun();
-      const again = S.sel === q.id;
-      S.sel = q.id;
-      jump(q.t);
-      render();
-      if (again) edit(q.id);
-    };
-  }
-  if (!rows.length) rows.push(Object.assign(document.createElement('p'), { textContent: 'Start here, then End here: that is a part.' }));
-  box.replaceChildren(...rows);
-  shownRun = S.run;
-}
-/** Drag a part by its grip to another place in the order. */
-function sortDrag(e, el, id) {
-  e.preventDefault();
-  const rows = [...$('list').querySelectorAll('.row')].slice(0, cut.parts.length);
-  const from = rows.indexOf(el);
-  const h = rows.length > 1 ? rows[1].offsetTop - rows[0].offsetTop : el.offsetHeight;
-  const y0 = e.clientY;
-  let to = from;
-  el.classList.add('lift');
-  el.setPointerCapture(e.pointerId);
-  const move = (ev) => {
-    const dy = clamp(ev.clientY - y0, -from * h, (rows.length - 1 - from) * h);
-    el.style.transform = `translateY(${dy}px)`;
-    to = clamp(from + Math.round(dy / h), 0, rows.length - 1);
-    rows.forEach((r, i) => r !== el && ((r.style.transition = 'transform 0.12s'), (r.style.transform = `translateY(${i > from && i <= to ? -h : i < from && i >= to ? h : 0}px)`)));
-  };
-  const up = () => {
-    el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', up);
-    el.removeEventListener('pointercancel', up);
-    to !== from ? change(C.moveItem(cut, id, to)) : list();
-  };
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', up);
-  el.addEventListener('pointercancel', up);
-}
 function render() {
   head();
-  list();
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
-  $('in').classList.toggle('on', S.pend != null);
-  $('playCut').disabled = !cut.parts.length;
-  $('playCut').textContent = S.run != null ? 'Stop' : cut.parts.length ? `Play cut   ${C.fmt(C.total(cut), 1)}` : 'Play cut';
+  const p = piece();
+  $('remove').textContent = S.sel && !p ? 'Delete it' : 'Remove';
+  $('earlier').disabled = !p || cut.parts[0] === p;
+  $('later').disabled = !p || cut.parts[cut.parts.length - 1] === p;
 }
 function stageSize() {
   const s = $('stage');
@@ -807,17 +761,18 @@ function fitStage() {
 new ResizeObserver(fitStage).observe($('stage'));
 
 let shownT = '';
+let shownL = '';
 let adMsg = false;
 function frame(now) {
   if (cut && !$('edit').hidden) {
     readTime(now);
-    followRun();
     draw();
     drawPlay();
     if (adMsg !== inAd()) (adMsg = inAd()) || say('');
-    const t = C.fmt(S.t, 1);
-    if (t !== shownT) $('time').textContent = shownT = t;
-    if (shownRun !== S.run) list();
+    const t = C.fmt(S.u, 1);
+    if (t !== shownT) $('now').textContent = shownT = t;
+    const l = C.fmt(C.total(cut), 1);
+    if (l !== shownL) $('all').textContent = shownL = l;
   }
   requestAnimationFrame(frame);
 }
@@ -825,22 +780,26 @@ requestAnimationFrame(frame);
 
 // ---------------------------------------------------------------- the two screens
 function open(c) {
-  cut = c;
+  // cuts from the first version kept a place in the video and could be without a piece
+  cut = c.v === 2 ? c : { ...c, v: 2, at: 0, parts: c.parts.length ? c.parts : [{ id: C.uid(), a: c.at || 0, b: (c.at || 0) + C.FIRST_LEN }] };
   undo = [];
   redo = [];
-  Object.assign(S, { t: c.at || 0, pps: clamp(c.pps || 24, PPS_MIN, PPS_MAX), sel: null, pend: null, run: null, drag: null, view: null });
+  const u = clamp(cut.at || 0, 0, C.total(cut));
+  const q = C.at(cut, u);
+  want = null;
+  Object.assign(S, { u, i: q.i, t: q.t, pps: clamp(cut.pps || 14, PPS_MIN, PPS_MAX), sel: null, drag: null, view: null });
   $('home').hidden = true;
   $('edit').hidden = false;
   keep();
   render();
-  openPlayer(c.video, S.t);
+  openPlayer(cut.video, S.t);
 }
 function home() {
   if (cut) {
     keep();
     store();
     // opened and left again without doing anything: nothing to keep
-    if (!cut.parts.length && !cut.texts.length && !cut.notes.length) (all = all.filter((c) => c.id !== cut.id)), store();
+    if (cut.updated === cut.created) (all = all.filter((c) => c.id !== cut.id)), store();
   }
   if (yt && yt.destroy) yt.destroy();
   yt = cut = null;
@@ -859,7 +818,7 @@ function drafts() {
       const el = document.createElement('div');
       el.className = 'draft';
       const b = document.createElement('button');
-      b.append(Object.assign(document.createElement('img'), { src: `https://i.ytimg.com/vi/${c.video}/mqdefault.jpg`, alt: '' }), Object.assign(document.createElement('b'), { textContent: nameOf(c) }), Object.assign(document.createElement('span'), { textContent: `${c.parts.length} part${c.parts.length === 1 ? '' : 's'}, ${C.fmt(C.total(c), 0)}${c.sent ? ', sent' : ''}` }));
+      b.append(Object.assign(document.createElement('img'), { src: `https://i.ytimg.com/vi/${c.video}/mqdefault.jpg`, alt: '' }), Object.assign(document.createElement('b'), { textContent: nameOf(c) }), Object.assign(document.createElement('span'), { textContent: `${C.fmt(C.total(c), 0)}${c.sent ? ', sent' : ''}` }));
       b.onclick = () => open(c);
       const x = Object.assign(document.createElement('button'), { className: 'x', textContent: 'Delete' });
       x.onclick = () => {
@@ -905,15 +864,13 @@ $('undo').onclick = () => step(undo, redo);
 $('redo').onclick = () => step(redo, undo);
 $('send').onclick = send;
 $('play').onclick = () => (playing() || busy() ? pause() : play());
-$('playCut').onclick = () => {
-  if (S.run != null) return pause(), stopRun();
-  runCut(0);
-};
 $('time').onclick = askTime;
-$('in').onclick = () => (stopRun(), setIn());
-$('out').onclick = () => (stopRun(), setOut());
-$('split').onclick = () => (stopRun(), split());
-$('del').onclick = () => (stopRun(), del());
+$('split').onclick = split;
+$('remove').onclick = remove;
+$('left').onclick = () => side('left');
+$('right').onclick = () => side('right');
+$('earlier').onclick = () => move(-1);
+$('later').onclick = () => move(1);
 $('addText').onclick = () => add('texts');
 $('addNote').onclick = () => add('notes');
 $('zin').onclick = () => zoom(1.6);
@@ -921,7 +878,7 @@ $('zout').onclick = () => zoom(1 / 1.6);
 $('fit').onclick = fit;
 for (const b of document.querySelectorAll('[data-step]')) {
   let t1, t2;
-  const go = () => (stopRun(), jump(S.t + Number(b.dataset.step)));
+  const go = () => place(S.u + Number(b.dataset.step));
   const off = () => (clearTimeout(t1), clearInterval(t2));
   b.addEventListener('pointerdown', () => {
     off();
@@ -940,7 +897,7 @@ document.addEventListener('dblclick', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {
   if (!cut || !$('sheet').hidden || e.metaKey || e.altKey) return;
   if (e.ctrlKey) return void (e.key.toLowerCase() === 'z' && (e.preventDefault(), e.shiftKey ? step(redo, undo) : step(undo, redo)));
-  const k = { ' ': () => $('play').onclick(), i: setIn, o: setOut, s: split, Delete: del, Backspace: del, ArrowLeft: () => jump(S.t - (e.shiftKey ? 1000 : 100)), ArrowRight: () => jump(S.t + (e.shiftKey ? 1000 : 100)) }[e.key];
+  const k = { ' ': () => $('play').onclick(), s: split, q: () => side('left'), w: () => side('right'), Delete: remove, Backspace: remove, ArrowLeft: () => place(S.u - (e.shiftKey ? 1000 : 100)), ArrowRight: () => place(S.u + (e.shiftKey ? 1000 : 100)) }[e.key];
   if (k) (e.preventDefault(), k());
 });
 

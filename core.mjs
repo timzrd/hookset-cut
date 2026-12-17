@@ -61,60 +61,97 @@ export function readLink(text) {
   return { video: id, start, parts };
 }
 
+/** How much of the video lies on the timeline after pasting a link without an end. */
+export const FIRST_LEN = 120000;
+
 export function newCut({ video, start = 0, parts = [] }, now = Date.now()) {
-  return { id: uid(), v: 1, video, title: '', channel: '', dur: 0, created: now, updated: now, sent: 0, parts: parts.map((p) => ({ id: uid(), ...p })), texts: [], notes: [], at: start, pps: 24 };
+  const l = parts.length ? parts : [{ a: start, b: start + FIRST_LEN }];
+  return { id: uid(), v: 2, video, title: '', channel: '', dur: 0, created: now, updated: now, sent: 0, parts: l.map((p) => ({ id: uid(), ...p })), texts: [], notes: [], at: 0, pps: 14 };
 }
 
 export const linkOf = (c, ms = 0) => `https://www.youtube.com/watch?v=${c.video}${ms ? `&t=${Math.floor(ms / 1000)}` : ''}`;
-export const total = (c) => c.parts.reduce((n, p) => n + p.b - p.a, 0);
-export const partAt = (c, t) => c.parts.find((p) => t >= p.a && t < p.b) || null;
 
-// ---------------------------------------------------------------- edits (each returns a new cut)
-export const addPart = (c, a, b) => {
-  if (b - a < MIN_PART) return { cut: c, id: null };
-  const id = uid();
-  // sorted into its place in time; an order made by hand stays as it is
-  const inOrder = c.parts.every((p, i) => !i || c.parts[i - 1].a <= p.a);
-  const parts = [...c.parts, { id, a: Math.round(a), b: Math.round(b) }];
-  if (inOrder) parts.sort((x, y) => x.a - y.a);
-  return { cut: { ...c, parts }, id };
-};
+// ---------------------------------------------------------------- the timeline
+// parts = the pieces in their order, without gaps. u = a time in the finished cut, t = a time in the video.
+const len = (p) => p.b - p.a;
+export const total = (c) => c.parts.reduce((n, p) => n + len(p), 0);
+export const startOf = (c, i) => c.parts.slice(0, i).reduce((n, p) => n + len(p), 0);
 
-export const setEdge = (c, id, edge, t) => ({
-  ...c,
-  parts: c.parts.map((p) => (p.id !== id ? p : edge === 'a' ? { ...p, a: Math.round(clamp(t, 0, p.b - MIN_PART)) } : { ...p, b: Math.round(Math.max(t, p.a + MIN_PART)) })),
-});
-
-/** Cut the part under t in two. */
-export function splitPart(c, t, prefer) {
-  t = Math.round(t);
-  const ok = (p) => t - p.a >= MIN_PART && p.b - t >= MIN_PART;
-  const p = c.parts.find((x) => x.id === prefer && ok(x)) || c.parts.find(ok);
-  if (!p) return { cut: c, id: null };
-  const right = { id: uid(), a: t, b: p.b };
-  return { cut: { ...c, parts: c.parts.flatMap((x) => (x === p ? [{ ...p, b: t }, right] : [x])) }, id: right.id };
+/** The piece at u and the moment of the video there; on a cut the piece behind it, at the very end the last one. */
+export function at(c, u) {
+  let n = 0;
+  for (let i = 0; i < c.parts.length; i++) {
+    const p = c.parts[i];
+    if (u < n + len(p)) return { i, p, t: Math.round(p.a + Math.max(0, u - n)), u0: n };
+    n += len(p);
+  }
+  const i = c.parts.length - 1;
+  return { i, p: c.parts[i], t: c.parts[i].b, u0: n - len(c.parts[i]) };
 }
 
-export const removeItem = (c, id) => ({ ...c, parts: c.parts.filter((x) => x.id !== id), texts: c.texts.filter((x) => x.id !== id), notes: c.notes.filter((x) => x.id !== id) });
-
-export function moveItem(c, id, to) {
-  const parts = c.parts.filter((x) => x.id !== id);
-  const me = c.parts.find((x) => x.id === id);
-  if (!me) return c;
-  parts.splice(clamp(to, 0, parts.length), 0, me);
-  return { ...c, parts };
-}
-
-/** Where a moment of the video sits in the finished cut (ms), null when it is cut out. */
+/** Where a moment of the video sits in the cut, null when it was taken out. */
 export function inCut(c, t) {
   let n = 0;
   for (const p of c.parts) {
-    if (t >= p.a && t <= p.b) return n + t - p.a;
-    n += p.b - p.a;
+    if (t >= p.a && t < p.b) return n + t - p.a;
+    n += len(p);
   }
   return null;
 }
 
+// Edits return { cut, u } (u = where the playhead belongs afterwards) or null when there is nothing to do.
+const put = (c, i, ...l) => ({ ...c, parts: [...c.parts.slice(0, i), ...l, ...c.parts.slice(i + 1)] });
+
+export function split(c, u) {
+  const { i, p, t, u0 } = at(c, u);
+  if (t - p.a < MIN_PART || p.b - t < MIN_PART) return null;
+  return { cut: put(c, i, { ...p, b: t }, { id: uid(), a: t, b: p.b }), u: u0 + t - p.a };
+}
+
+/** Take a piece out, the rest closes up. The last piece stays. */
+export function remove(c, id) {
+  const i = c.parts.findIndex((p) => p.id === id);
+  if (i < 0 || c.parts.length < 2) return null;
+  return { cut: put(c, i), u: startOf(c, i) };
+}
+
+/** Take out everything from the last cut to u ('left') or from u to the next cut ('right'). */
+export function removeSide(c, u, side) {
+  const { i, p, t, u0 } = at(c, u);
+  if (side === 'left' ? t <= p.a : t >= p.b) return null;
+  const q = side === 'left' ? { ...p, a: t } : { ...p, b: t };
+  if (len(q) >= MIN_PART) return { cut: put(c, i, q), u: side === 'left' ? u0 : u0 + len(q) };
+  return remove(c, p.id);
+}
+
+/** Move an edge of a piece to a moment of the video. It stops where the piece next to it already goes on. */
+export function trim(c, id, edge, t) {
+  const i = c.parts.findIndex((p) => p.id === id);
+  const p = c.parts[i],
+    prev = c.parts[i - 1],
+    next = c.parts[i + 1];
+  if (edge === 'a') return put(c, i, { ...p, a: Math.round(clamp(t, prev && prev.b <= p.a ? prev.b : 0, p.b - MIN_PART)) });
+  const max = next && next.a >= p.b ? next.a : c.dur || Infinity;
+  return put(c, i, { ...p, b: Math.round(clamp(t, p.a + MIN_PART, max)) });
+}
+
+/** Bring in more of the video before the first or after the last piece. */
+export function extend(c, edge, ms) {
+  const p = edge === 'a' ? c.parts[0] : c.parts[c.parts.length - 1];
+  const next = trim(c, p.id, edge, edge === 'a' ? p.a - ms : p.b + ms);
+  return total(next) > total(c) ? next : null;
+}
+
+export function move(c, id, by) {
+  const i = c.parts.findIndex((p) => p.id === id);
+  if (i < 0 || i + by < 0 || i + by >= c.parts.length) return null;
+  const parts = [...c.parts];
+  parts.splice(i + by, 0, ...parts.splice(i, 1));
+  const cut = { ...c, parts };
+  return { cut, u: startOf(cut, i + by) };
+}
+
+export const dropMark = (c, id) => ({ ...c, texts: c.texts.filter((x) => x.id !== id), notes: c.notes.filter((x) => x.id !== id) });
 // ---------------------------------------------------------------- the file
 const line = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n');
 const unline = (s) => s.replace(/\\(n|\\)/g, (_, x) => (x === 'n' ? '\n' : '\\'));
@@ -126,13 +163,16 @@ export function toText(c) {
   if (clean(c.title)) out.push(`Title: ${line(clean(c.title))}`);
   if (clean(c.channel)) out.push(`Channel: ${line(clean(c.channel))}`);
   out.push(`Id: ${c.id}`, '', 'Parts', ...c.parts.map((p) => `${fmt(p.a)} - ${fmt(p.b)}`));
-  const byT = (l) => [...l].sort((a, b) => a.t - b.t);
-  if (c.texts.length) out.push('', 'Texts', ...byT(c.texts).map((x) => `${fmt(x.t)} - ${fmt(x.t + x.d)} ${line(x.text)}`));
-  if (c.notes.length) out.push('', 'Notes', ...byT(c.notes).map((x) => `${fmt(x.t)} ${line(x.text)}`));
+  // what sits on a moment that was taken out is gone with it
+  const left = (l) => l.filter((x) => inCut(c, x.t) != null).sort((a, b) => inCut(c, a.t) - inCut(c, b.t));
+  const texts = left(c.texts),
+    notes = left(c.notes);
+  if (texts.length) out.push('', 'Texts', ...texts.map((x) => `${fmt(x.t)} - ${fmt(x.t + x.d)} ${line(x.text)}`));
+  if (notes.length) out.push('', 'Notes', ...notes.map((x) => `${fmt(x.t)} ${line(x.text)}`));
   return `${out.join('\n')}\n`;
 }
 
-/** toText back into a cut (also written by hand: a link and times are enough). */
+/** toText back into a cut (also one written by hand: a link and times are enough). */
 export function fromText(text) {
   const rows = String(text || '').split(/\r?\n/).map((r) => r.trim());
   const link = readLink(rows.find((r) => /youtu/i.test(r)) || '');

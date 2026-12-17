@@ -13,7 +13,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon-192.png" />
     <link rel="apple-touch-icon" href="icon-180.png" />
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="style.css?v=2" />
   </head>
   <body>
     <main id="home">
@@ -40,12 +40,24 @@
       <div id="stage"><div id="player"></div></div>
 
       <aside>
-        <div id="list"></div>
-        <button id="playCut" class="main"></button>
+        <button id="split" class="main"><svg viewBox="0 0 24 24"><path d="M12 2v20M8 6H3v12h5M16 6h5v12h-5" /></svg>Cut</button>
+        <button id="remove">Remove</button>
+        <div class="two">
+          <button id="left"><svg viewBox="0 0 24 24"><path d="M14 3v18M9 8l-4 4 4 4" /></svg>Remove left</button>
+          <button id="right"><svg viewBox="0 0 24 24"><path d="M10 3v18M15 8l4 4-4 4" /></svg>Remove right</button>
+        </div>
+        <div class="two">
+          <button id="addText">Text</button>
+          <button id="addNote">Note</button>
+        </div>
+        <div class="two">
+          <button id="earlier">Earlier</button>
+          <button id="later">Later</button>
+        </div>
       </aside>
 
       <div id="bar">
-        <button id="time" aria-label="Go to a time"></button>
+        <button id="time" aria-label="Go to a time"><b id="now"></b><i id="all"></i></button>
         <div class="grp">
           <button data-step="-5000">−5</button>
           <button data-step="-1000">−1</button>
@@ -55,26 +67,14 @@
           <button data-step="1000">+1</button>
           <button data-step="5000">+5</button>
         </div>
-        <div class="grp act">
-          <button id="in">Start here</button>
-          <button id="out">End here</button>
-          <button id="split">Split</button>
-          <button id="del">Delete</button>
-        </div>
-      </div>
-
-      <div id="tl">
-        <div class="side">
-          <button id="addText">Text</button>
-          <button id="addNote">Note</button>
-        </div>
-        <canvas id="cv"></canvas>
-        <div class="side">
-          <button id="zin" aria-label="Zoom in">+</button>
+        <div class="grp">
           <button id="zout" aria-label="Zoom out">−</button>
+          <button id="zin" aria-label="Zoom in">+</button>
           <button id="fit">Fit</button>
         </div>
       </div>
+
+      <div id="tl"><canvas id="cv"></canvas></div>
     </main>
 
     <div id="sheet" hidden>
@@ -86,6 +86,6 @@
         <div id="shBtns"></div>
       </form>
     </div>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js?v=2"></script>
   </body>
 </html>
